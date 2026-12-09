@@ -3,3 +3,6 @@
 .RData
 .Ruserdata
 .Renviron
+
+# Rohdaten (Nexis-Uni-Exporte, urheberrechtlich geschuetzt) nicht veroeffentlichen
+00_ablage/
