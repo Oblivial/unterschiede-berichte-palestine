@@ -143,6 +143,25 @@ MIN_HAEUFIGKEIT <- 5   # Wörter/Ausdrücke, die seltener vorkommen, ignorieren
 ANZAHL_VORSCHLAEGE <- 50
 
 
+# --- 0. PROJEKTORDNER UND RENV -----------------------------------------------
+# Alle Pfade sind relativ zum Projektordner, und die Pakete müssen aus der
+# renv-Bibliothek des Projekts kommen (Versionen laut renv.lock).
+# Normalerweise startet RStudio renv beim Öffnen des Projekts über .Rprofile.
+# Wurde das Skript anders gestartet, wird renv hier nachgeladen. Über
+# .Rprofile statt renv/activate.R, damit die Bibliothek außerhalb von OneDrive
+# liegt. corpus.R lädt dieses Skript zuerst und ist damit ebenfalls abgesichert.
+
+if (!file.exists("unterschiede-berichte-palestine.Rproj")) {
+  stop("Arbeitsverzeichnis ist nicht der Projektordner. ",
+       "Bitte das RStudio-Projekt öffnen (oder setwd() auf den Projektordner).")
+}
+if (!identical(normalizePath(Sys.getenv("RENV_PROJECT"), "/", mustWork = FALSE),
+               normalizePath(getwd(), "/"))) {
+  message("renv ist nicht aktiv, wird jetzt für das Projekt geladen ...")
+  source(".Rprofile")
+}
+
+
 # --- 1. PAKETE ---------------------------------------------------------------
 
 suppressPackageStartupMessages({
