@@ -1,0 +1,23 @@
+zeitung,land,muster
+The Guardian,UK,^the guardian|^guardian\.co(m|\.uk)|^guardian\.com
+The Observer,UK,^the observer
+The Times,UK,^the times( \(|$)|^thetimes\.co\.uk|^times online
+The Sunday Times,UK,^the sunday times
+The Daily Telegraph,UK,^the (daily )?telegraph( \(|$)|^telegraph\.co\.uk
+The Sunday Telegraph,UK,^the sunday telegraph
+Financial Times,UK,^financial times|^ft\.com
+The Independent,UK,^the independent( \(|$)|^independent\.co\.uk
+i,UK,^i-independent print|^i \(
+Daily Mail,UK,^daily mail|^mail ?online|^dailymail\.co\.uk
+The Mail on Sunday,UK,^the mail on sunday|^mail on sunday
+The Sun,UK,^the sun( \(|$)|^thesun\.co\.uk
+Daily Mirror,UK,^(the )?daily mirror|^the mirror( \(|$)|^mirror\.co\.uk
+Daily Express,UK,^(the )?daily express|^the express( \(|$)|^express\.co\.uk
+Süddeutsche Zeitung,DE,^s(ü|ue)ddeutsche zeitung|^sz\.de
+Frankfurter Allgemeine Zeitung,DE,^frankfurter allgemeine|^faz\.net|^f\.a\.z
+Die Welt,DE,^die welt( \(|$)|^welt( online|\.de)
+Welt am Sonntag,DE,^welt am sonntag
+taz,DE,^taz|die tageszeitung
+Handelsblatt,DE,^handelsblatt
+Bild,DE,^bild( |$|\.de|-zeitung)
+Die Zeit,DE,^die zeit( \(|$)|^zeit online|^zeit\.de
