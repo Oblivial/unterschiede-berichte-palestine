@@ -88,7 +88,11 @@
 #    "Language:", "Geographic:" und "Subject:" als eigene Spalten auslesen
 #    (Text bis zum Zeilenende, Prozentangaben vorerst mitnehmen).
 #
-# 5. Bericht ausgeben als CSV/Grafiken nach collection/coverage:
+# 5. Bericht nach collection/coverage. Alle Zählungen stehen in EINER Datei,
+#    uebersicht.csv (eine Zeile je Zahl: bereich, merkmal, UK, DE, gesamt;
+#    in Excel nach "bereich" filtern). Daneben nur auffaelligkeiten.csv
+#    (die einzelnen auffälligen Artikel zum Nachprüfen) und die Grafik.
+#    Inhalt der Übersicht:
 #    - Artikel gesamt und je Datei/Suchbegriff
 #    - Überschneidung: wie viele Artikel von mehreren Suchbegriffen gefunden
 #      wurden (gleicher Artikel = gleiche Zeitung + Datum + Überschrift)
@@ -101,8 +105,8 @@
 #      Nicht-Artikel wie Börsenberichte ("Market Pulse", "Market Daily")
 #    - Histogramm coverage/datespread.png mit Verteilung nach Datum (x)  +
 #      anteil von UK/DE als teil vom Balken im Histogramm (y)
-#    Zählungen nach Land, Zeitung, Monat und Sprache zählen jeden Artikel
-#    nur einmal (Dubletten über Suchbegriffe hinweg zusammengefasst).
+#    Jeder Artikel zählt einmal (Dubletten über Suchbegriffe hinweg
+#    zusammengefasst); Ausnahme: Zählung je Datei.
 #
 # 6. Begriffsfindung (Exposé: "R-Skript, um weitere für das Thema relevante
 #    Suchbegriffe zu entdecken") über Kookkurrenz:
@@ -163,7 +167,25 @@ if (!identical(normalizePath(Sys.getenv("RENV_PROJECT"), "/", mustWork = FALSE),
 
 
 # --- 1. PAKETE ---------------------------------------------------------------
+# Bringt die Projektbibliothek auf den Stand von renv.lock: installiert
+# fehlende Pakete (z. B. nach dem Klonen oder auf einem neuen Rechner) und
+# passt Versionen an, wenn jemand renv.lock aktualisiert hat. Ist alles
+# aktuell, passiert nichts. Neue Pakete kommen so ins Projekt:
+# renv::install("paket"), dann renv::snapshot() und renv.lock committen.
 
+renv::restore(prompt = FALSE)
+
+pakete <- c("LexisNexisTools", "dplyr", "stringr", "ggplot2",
+            "quanteda", "quanteda.textstats")
+fehlend <- pakete[!vapply(pakete, requireNamespace, logical(1), quietly = TRUE)]
+if (length(fehlend) > 0) {
+  stop("Diese Pakete fehlen auch nach renv::restore(): ",
+       paste(fehlend, collapse = ", "),
+       "\nStehen sie in renv.lock? Sonst: renv::install() und renv::snapshot().",
+       call. = FALSE)
+}
+# Einzeln ausgeschrieben (keine Schleife), damit renv erkennt, welche Pakete
+# das Projekt braucht. Sonst entfernt renv::snapshot() sie aus renv.lock.
 suppressPackageStartupMessages({
   library(LexisNexisTools)
   library(dplyr)
@@ -476,85 +498,40 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
     slice(1) %>%
     ungroup()
 
-  # --- 5a. Artikel je Datei und je Suchbegriff
-  je_datei <- artikel %>%
-    group_by(quelldatei, land, suchbegriff) %>%
-    summarise(artikel = n(),
-              ohne_datum = sum(is.na(datum)),
-              erstes_datum = suppressWarnings(min(datum, na.rm = TRUE)),
-              letztes_datum = suppressWarnings(max(datum, na.rm = TRUE)),
-              .groups = "drop")
-  csv_schreiben(je_datei, "artikel_je_datei.csv")
+  # --- 5. Übersicht: alle Zählungen in EINER Tabelle (uebersicht.csv)
+  # Eine Zeile je Zahl. Spalten: bereich (wonach gezählt), merkmal (welcher
+  # Wert), Anzahl Artikel in UK, DE und gesamt. In Excel nach "bereich" filtern.
+  # Jeder Artikel zählt einmal, auch wenn mehrere Suchbegriffe ihn fanden.
+  # Ausnahmen: "Gesamt / Artikel inkl. Mehrfachfunde" und bereich "Datei".
 
-  je_suchbegriff <- artikel %>%
-    group_by(suchbegriff, land) %>%
-    summarise(dateien = n_distinct(quelldatei),
-              artikel = n(),
-              artikel_eindeutig = n_distinct(schluessel),
-              .groups = "drop") %>%
-    left_join(eindeutig %>%
-                filter(n_suchbegriffe == 1) %>%
-                count(suchbegriff = alle_suchbegriffe, land, name = "nur_dieser_begriff"),
-              by = c("suchbegriff", "land")) %>%
-    mutate(nur_dieser_begriff = coalesce(nur_dieser_begriff, 0L),
-           in_suchbegriffsliste = suchbegriff %in% begriffe)
-  csv_schreiben(je_suchbegriff, "artikel_je_suchbegriff.csv")
+  # Zählt Artikel je Merkmal und Land. Reihenfolge: nach Merkmal (alphabetisch
+  # bzw. Reihenfolge eines Faktors) oder nach Anzahl absteigend.
+  zaehlen <- function(daten, bereich, merkmal, nach_anzahl = FALSE) {
+    tabelle <- daten %>%
+      mutate(merkmal = {{ merkmal }}) %>%
+      group_by(merkmal, .drop = FALSE) %>%   # Faktor-Stufen ohne Artikel: Zeile mit 0
+      summarise(UK = sum(land %in% "UK"), DE = sum(land %in% "DE"),
+                gesamt = n(), .groups = "drop") %>%
+      mutate(merkmal = as.character(merkmal))
+    if (nach_anzahl) tabelle <- arrange(tabelle, desc(gesamt), merkmal)
+    mutate(tabelle, bereich = bereich, .before = 1)
+  }
+  # Merkmale ohne einen einzigen Artikel als Zeile mit 0
+  nullzeilen <- function(bereich, merkmale) {
+    tibble(bereich = rep(bereich, length(merkmale)), merkmal = merkmale,
+           UK = 0L, DE = 0L, gesamt = 0L)
+  }
 
-  fehlende_begriffe <- setdiff(begriffe, artikel$suchbegriff)
-
-  # --- 5b. Überschneidung zwischen Suchbegriffen
-  ueberschneidung_verteilung <- eindeutig %>%
-    count(gefunden_von_n_suchbegriffen = n_suchbegriffe, name = "artikel")
-  csv_schreiben(ueberschneidung_verteilung, "ueberschneidung_verteilung.csv")
-
-  paare <- artikel %>%
-    distinct(schluessel, suchbegriff) %>%
-    inner_join(., ., by = "schluessel", relationship = "many-to-many") %>%
-    count(suchbegriff.x, suchbegriff.y, name = "gemeinsame_artikel")
-  ueberschneidung_matrix <- xtabs(gemeinsame_artikel ~ suchbegriff.x + suchbegriff.y,
-                                  data = paare)
-  write.csv(as.data.frame.matrix(ueberschneidung_matrix),
-            file.path(AUSGABE_ORDNER, "ueberschneidung_matrix.csv"),
-            fileEncoding = "UTF-8")
-
-  # --- 5c. Artikel je Land und je Zeitung
-  je_land <- eindeutig %>% count(land, name = "artikel")
-  csv_schreiben(je_land, "artikel_je_land.csv")
-
-  je_zeitung <- eindeutig %>%
-    count(land, quelle, im_sample = coalesce(zeitung, "NEIN"), name = "artikel") %>%
-    arrange(land, im_sample == "NEIN", desc(artikel))
-  csv_schreiben(je_zeitung, "artikel_je_zeitung.csv")
-
-  sample_ohne_artikel <- setdiff(zeitungen$zeitung, eindeutig$zeitung)
-
-  # --- 5d. Zeitliche Verteilung
   mit_datum <- eindeutig %>% filter(!is.na(datum))
-  je_monat <- mit_datum %>%
-    count(monat = format(datum, "%Y-%m"), land, name = "artikel")
-  csv_schreiben(je_monat, "artikel_je_monat.csv")
-
-  je_jahr <- mit_datum %>%
-    count(jahr = format(datum, "%Y"), land, name = "artikel")
-  csv_schreiben(je_jahr, "artikel_je_jahr.csv")
-
+  vor_nach  <- function(datum) {
+    factor(if_else(datum < STICHTAG, "vor 7.10.2023", "ab 7.10.2023"),
+           levels = c("vor 7.10.2023", "ab 7.10.2023"))
+  }
   # Zeitraum ±1 Jahr um den Stichtag (= Zeitraum von corpus.R)
   korpus_von <- seq(STICHTAG, by = "-1 year", length.out = 2)[2]
   korpus_bis <- seq(STICHTAG, by = "1 year", length.out = 2)[2] - 1
-  vor_nach <- mit_datum %>%
-    mutate(zeitraum = if_else(datum < STICHTAG, "vor 7. Okt.", "ab 7. Okt.")) %>%
-    group_by(land, zeitraum) %>%
-    summarise(artikel_gesamt = n(),
-              artikel_pm_1_jahr = sum(datum >= korpus_von & datum <= korpus_bis),
-              .groups = "drop") %>%
-    arrange(land, desc(zeitraum))
-  csv_schreiben(vor_nach, "vor_nach_7_oktober.csv")
 
-  # --- 5e. Sprache
-  je_sprache <- eindeutig %>% count(land, sprache, name = "artikel")
-  csv_schreiben(je_sprache, "artikel_je_sprache.csv")
-
-  # --- 5f. Auffälligkeiten (eine Zeile pro Artikel und Grund)
+  # Auffälligkeiten: eine Zeile pro Artikel und Grund (-> auffaelligkeiten.csv)
   auffaellig <- bind_rows(
     eindeutig %>% filter(is.na(datum)) %>% mutate(grund = "kein erkennbares Datum"),
     eindeutig %>% filter(datum < UNTERSUCHUNGSZEITRAUM[1] | datum > UNTERSUCHUNGSZEITRAUM[2]) %>%
@@ -569,9 +546,48 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
   ) %>%
     select(grund, land, quelle, datum_roh, ueberschrift, quelldatei) %>%
     arrange(grund, land, quelle)
+
+  # Paare von Suchbegriffen, die denselben Artikel gefunden haben
+  begriff_je_artikel <- artikel %>% distinct(schluessel, suchbegriff)
+  paare <- begriff_je_artikel %>%
+    inner_join(begriff_je_artikel, by = "schluessel", relationship = "many-to-many") %>%
+    filter(suchbegriff.x < suchbegriff.y) %>%
+    left_join(eindeutig %>% select(schluessel, land), by = "schluessel")
+
+  fehlende_begriffe   <- setdiff(begriffe, artikel$suchbegriff)
+  sample_ohne_artikel <- setdiff(zeitungen$zeitung, eindeutig$zeitung)
+
+  uebersicht <- bind_rows(
+    zaehlen(artikel %>% distinct(quelldatei, land), "Gesamt", "Dateien"),
+    zaehlen(artikel, "Gesamt", "Artikel inkl. Mehrfachfunde"),
+    zaehlen(eindeutig, "Gesamt", "eindeutige Artikel"),
+    zaehlen(mit_datum, "Vor/nach 7.10.2023 (alle)", vor_nach(datum)),
+    zaehlen(mit_datum %>% filter(datum >= korpus_von, datum <= korpus_bis),
+            "Vor/nach 7.10.2023 (±1 Jahr wie Korpus)", vor_nach(datum)),
+    zaehlen(artikel %>% distinct(schluessel, suchbegriff, .keep_all = TRUE),
+            "Suchbegriff", suchbegriff, nach_anzahl = TRUE),
+    nullzeilen("Suchbegriff", paste(fehlende_begriffe, "(keine Datei)")),
+    zaehlen(eindeutig %>% filter(n_suchbegriffe == 1),
+            "Suchbegriff (einziger Fund)", alle_suchbegriffe, nach_anzahl = TRUE),
+    zaehlen(eindeutig, "Überschneidung",
+            paste("von", n_suchbegriffe, "Suchbegriff(en) gefunden")),
+    zaehlen(paare, "Überschneidung (Paare)",
+            paste(suchbegriff.x, "&", suchbegriff.y), nach_anzahl = TRUE),
+    zaehlen(eindeutig %>% filter(!is.na(zeitung)), "Zeitung (Sample)", zeitung,
+            nach_anzahl = TRUE),
+    nullzeilen("Zeitung (Sample)", sample_ohne_artikel),
+    zaehlen(eindeutig %>% filter(is.na(zeitung)), "Quelle nicht im Sample", quelle,
+            nach_anzahl = TRUE),
+    zaehlen(mit_datum, "Jahr", format(datum, "%Y")),
+    zaehlen(mit_datum, "Monat", format(datum, "%Y-%m")),
+    zaehlen(eindeutig, "Sprache", coalesce(sprache, "unbekannt"), nach_anzahl = TRUE),
+    zaehlen(auffaellig, "Auffälligkeit", grund, nach_anzahl = TRUE),
+    zaehlen(artikel, "Datei", quelldatei)
+  )
+  csv_schreiben(uebersicht, "uebersicht.csv")
   csv_schreiben(auffaellig, "auffaelligkeiten.csv")
 
-  # --- 5g. Histogramm: Artikel je Monat, Anteil UK/DE im Balken
+  # --- 5b. Histogramm: Artikel je Monat, Anteil UK/DE im Balken
   if (nrow(mit_datum) > 0) {
     grafik <- mit_datum %>%
       mutate(monat = as.Date(format(datum, "%Y-%m-01"))) %>%
@@ -630,25 +646,19 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
   writeLines(vorschlag_text, file.path(AUSGABE_ORDNER, "suchvorschlaege.txt"),
              useBytes = TRUE)
 
-  # --- Kurzbericht in der Konsole
+  # --- Kurzbericht in der Konsole (Auszug aus uebersicht.csv)
   cat("\n================ ABDECKUNGSBERICHT ================\n")
-  cat("Dateien:", n_distinct(artikel$quelldatei),
-      "| Artikel (mit Mehrfachfunden):", nrow(artikel),
-      "| eindeutige Artikel:", nrow(eindeutig), "\n\n")
-  cat("Je Suchbegriff:\n"); print(as.data.frame(je_suchbegriff), row.names = FALSE)
-  if (length(fehlende_begriffe)) {
-    cat("\nSuchbegriffe aus der Liste OHNE Exportdatei:\n  ",
-        paste(fehlende_begriffe, collapse = "\n   "), "\n")
+  for (b in c("Gesamt", "Vor/nach 7.10.2023 (alle)", "Vor/nach 7.10.2023 (±1 Jahr wie Korpus)",
+              "Suchbegriff", "Überschneidung", "Sprache", "Auffälligkeit")) {
+    cat("\n", b, ":\n", sep = "")
+    teil <- uebersicht[uebersicht$bereich == b, -1]
+    if (nrow(teil) == 0) cat("  (keine Artikel)\n")
+    else print(as.data.frame(teil), row.names = FALSE)
   }
-  cat("\nVon wie vielen Suchbegriffen gefunden:\n")
-  print(as.data.frame(ueberschneidung_verteilung), row.names = FALSE)
-  cat("\nJe Land:\n"); print(as.data.frame(je_land), row.names = FALSE)
-  cat("\nVor/nach dem 7. Oktober 2023:\n"); print(as.data.frame(vor_nach), row.names = FALSE)
-  cat("\nJe Sprache:\n"); print(as.data.frame(je_sprache), row.names = FALSE)
   if (length(sample_ohne_artikel)) {
     cat("\nZeitungen aus dem Sample OHNE Artikel:\n  ",
         paste(sample_ohne_artikel, collapse = ", "), "\n")
   }
-  cat("\nAuffälligkeiten:\n"); print(table(auffaellig$grund))
-  cat("\nAlle Tabellen, datespread.png und suchvorschlaege.txt in", AUSGABE_ORDNER, "\n")
+  cat("\nVollständig in", file.path(AUSGABE_ORDNER, "uebersicht.csv"),
+      "\nDazu auffaelligkeiten.csv, datespread.png und suchvorschlaege.txt\n")
 }
