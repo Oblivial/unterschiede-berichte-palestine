@@ -38,6 +38,8 @@
 #   überregionale Zeitung mit Land und einem regulären Ausdruck ("muster"),
 #   der auf die Quellennamen in Nexis passt (Groß-/Kleinschreibung egal).
 #   Ein Muster deckt auch Online-/Sonntagsausgaben ab, wenn gewünscht.
+#   Format wie alle CSVs im Projekt: für deutsches Excel (Semikolon, UTF-8
+#   mit BOM). In Excel speichern als "CSV UTF-8 (durch Trennzeichen getrennt)".
 #   Welche Nexis-Quellen noch keinem Muster zugeordnet sind, steht im Bericht
 #   (artikel_je_zeitung.csv, Spalte im_sample).
 #
@@ -347,12 +349,37 @@ suchbegriffe_lesen <- function(datei) {
     warning("Suchbegriffsliste fehlt: ", datei, call. = FALSE)
     return(character(0))
   }
-  zeilen <- str_squish(readLines(datei, encoding = "UTF-8", warn = FALSE))
+  # "UTF-8-BOM": liest UTF-8 mit und ohne BOM (z. B. vom Windows-Editor)
+  verbindung <- file(datei, encoding = "UTF-8-BOM")
+  on.exit(close(verbindung))
+  zeilen <- str_squish(readLines(verbindung, warn = FALSE))
   zeilen[zeilen != "" & !str_starts(zeilen, "#")]
 }
 
+# CSV-Format für deutsches Excel: Semikolon als Trennzeichen, Komma als
+# Dezimalzeichen (write.csv2/read.csv2) und UTF-8 mit BOM, sonst zeigt
+# Excel Umlaute falsch an. Gilt für alle CSVs des Projekts.
+csv_speichern <- function(daten, pfad) {
+  verbindung <- file(pfad, open = "w", encoding = "UTF-8")
+  on.exit(close(verbindung))
+  writeLines("\ufeff", verbindung, sep = "")   # BOM: "diese Datei ist UTF-8"
+  write.csv2(daten, verbindung, row.names = FALSE, na = "")
+}
+
+# zeitungen.csv wird in Excel bearbeitet. Dort speichern als
+# "CSV UTF-8 (durch Trennzeichen getrennt)", sonst gehen Umlaute kaputt.
 zeitungen_lesen <- function(datei) {
-  read.csv(datei, encoding = "UTF-8", stringsAsFactors = FALSE)
+  zeitungen <- read.csv2(datei, fileEncoding = "UTF-8-BOM", stringsAsFactors = FALSE)
+  if (!all(c("zeitung", "land", "muster") %in% names(zeitungen))) {
+    stop(datei, " braucht die Spalten zeitung;land;muster, getrennt durch ",
+         "Semikolon. Gefunden: ", paste(names(zeitungen), collapse = ", "),
+         call. = FALSE)
+  }
+  if (!all(validUTF8(unlist(zeitungen)))) {
+    stop(datei, " ist nicht UTF-8. In Excel speichern als ",
+         "\"CSV UTF-8 (durch Trennzeichen getrennt)\".", call. = FALSE)
+  }
+  zeitungen
 }
 
 # Nexis-Quellenname -> Zeitung aus unserem Sample (NA = nicht im Sample).
@@ -471,8 +498,7 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
   projektordner_pruefen()
   dir.create(AUSGABE_ORDNER, showWarnings = FALSE, recursive = TRUE)
   csv_schreiben <- function(daten, name) {
-    write.csv(daten, file.path(AUSGABE_ORDNER, name), row.names = FALSE,
-              fileEncoding = "UTF-8", na = "")
+    csv_speichern(daten, file.path(AUSGABE_ORDNER, name))
   }
 
   # Schritte 2–4

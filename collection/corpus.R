@@ -258,11 +258,11 @@ if (!is.null(aehnlich) && nrow(aehnlich) > 0) {
 }
 if (nrow(paare) > 0) {
   # Zur Kontrolle von Hand speichern (enthält nur Überschriften)
-  write.csv(paare %>% mutate(zeitung = artikel$zeitung[original],
-                             datum = artikel$datum[original],
-                             ueberschrift_original = artikel$ueberschrift[original],
-                             ueberschrift_dublette = artikel$ueberschrift[dublette]),
-            DUBLETTEN_DATEI, row.names = FALSE, fileEncoding = "UTF-8")
+  cov$csv_speichern(paare %>% mutate(zeitung = artikel$zeitung[original],
+                                     datum = artikel$datum[original],
+                                     ueberschrift_original = artikel$ueberschrift[original],
+                                     ueberschrift_dublette = artikel$ueberschrift[dublette]),
+                    DUBLETTEN_DATEI)
 
   # Paare zu Gruppen verbinden (A~B und B~C -> A, B, C sind ein Artikel)
   gruppe <- seq_len(nrow(artikel))
