@@ -1,6 +1,6 @@
-﻿zeitung;land;muster
-The Guardian;UK;^the guardian|^guardian\.co(m|\.uk)|^guardian\.com
-The Sunday Times;UK;^the sunday times
-The Daily Telegraph;UK;^the (daily )?telegraph( \(|$)|^telegraph\.co\.uk
-Die Welt;DE;^die welt( \(|$)|^welt( online|\.de)
-taz;DE;^taz|die tageszeitung
+﻿teilname;land
+guardian;UK
+sunday times;UK
+telegraph;UK
+welt;DE
+taz;DE

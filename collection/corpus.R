@@ -60,7 +60,7 @@
 # 8. Spalten des fertigen Korpus (eine Zeile pro Artikel):
 #    - id          eigene, stabile ID aus Zeitung + Datum + Überschrift
 #    - land        "UK" / "DE" (aus dem Dateinamen)
-#    - zeitung     Name aus zeitungen.csv; quelle = Quellenname laut Nexis
+#    - zeitung     Teilname aus zeitungen.csv; quelle = Quellenname laut Nexis
 #    - datum, ueberschrift, autor, rubrik, wortzahl (laut Nexis)
 #    - sprache     "en"/"de" (aus dem Land: UK = en, DE = de)
 #    - suchanfragen  alle Suchanfragen, die den Artikel gefunden haben,
@@ -107,7 +107,6 @@ cov <- new.env()
 cov$NUR_FUNKTIONEN_LADEN <- TRUE
 source("collection/coverage.R", local = cov, encoding = "UTF-8")
 
-cov$projektordner_pruefen()
 if (!startsWith(AUSGABE_DATEI, "00_ablage/")) {
   stop("AUSGABE_DATEI muss in 00_ablage/ liegen: Der Korpus enthält Volltexte ",
        "und darf nicht ins öffentliche Repo.")
@@ -130,7 +129,7 @@ notieren("Korpus-Lauf vom ", format(Sys.time(), "%Y-%m-%d %H:%M"))
 notieren("Rohdaten: ", ROHDATEN_ORDNER, " | Zeitraum: ", ZEITRAUM_VON, " bis ", ZEITRAUM_BIS)
 
 artikel   <- cov$rohdaten_einlesen(ROHDATEN_ORDNER)
-zeitungen <- cov$zeitungen_lesen(ZEITUNGEN_DATEI)
+zeitungen <- read.csv2(ZEITUNGEN_DATEI, fileEncoding = "UTF-8-BOM")
 anfragen  <- cov$suchanfragen_lesen(SUCHBEGRIFFE_DATEI)
 
 notieren("Rohdateien: ", n_distinct(artikel$quelldatei))
@@ -141,7 +140,8 @@ if (length(nicht_in_liste)) {
 }
 ohne_land <- unique(artikel$quelldatei[is.na(artikel$land)])
 if (length(ohne_land)) {
-  stop("Dateien ohne UK_/DE_ am Anfang des Namens: ", paste(ohne_land, collapse = ", "))
+  stop("Dateien ohne UK oder DE (Großbuchstaben) im Namen: ",
+       paste(ohne_land, collapse = ", "))
 }
 
 notieren("")
@@ -151,14 +151,14 @@ anzahl_notieren("eingelesen (Artikel x Datei, mit Mehrfachfunden)", artikel)
 
 # --- 6. FILTERN --------------------------------------------------------------
 
-artikel <- artikel %>% mutate(zeitung = cov$zeitung_zuordnen(quelle, zeitungen))
+artikel <- artikel %>% mutate(zeitung = cov$zeitungen_aus_quellen(quelle, zeitungen))
 
 # Ohne Datum kann ein Artikel weder dem Zeitraum noch vor/nach dem 7. Oktober
 # zugeordnet werden. Nicht still löschen: Anzahl und Beispiele ins Protokoll.
 ohne_datum <- artikel %>% filter(is.na(datum))
 if (nrow(ohne_datum) > 0) {
   notieren("  ACHTUNG: ", nrow(ohne_datum), " Artikel ohne erkennbares Datum ",
-           "(Datumsformat prüfen, ggf. datum_umwandeln() in coverage.R anpassen). Beispiele:")
+           "(Datumsformat prüfen, ggf. in rohdaten_einlesen() in coverage.R anpassen). Beispiele:")
   for (i in seq_len(min(10, nrow(ohne_datum)))) {
     notieren("    [", ohne_datum$quelldatei[i], "] '", ohne_datum$datum_roh[i], "' – ",
              ohne_datum$ueberschrift[i])
@@ -180,7 +180,7 @@ anzahl_notieren("Zeitung im Sample (zeitungen.csv)", artikel)
 # Land aus dem Dateinamen soll zum Land der Zeitung passen; sonst ist
 # vermutlich eine Datei falsch benannt.
 falsches_land <- artikel %>%
-  mutate(land_laut_liste = zeitungen$land[match(zeitung, zeitungen$zeitung)]) %>%
+  mutate(land_laut_liste = zeitungen$land[match(zeitung, zeitungen$teilname)]) %>%
   filter(land != land_laut_liste) %>%
   distinct(quelldatei, zeitung, land, land_laut_liste)
 if (nrow(falsches_land) > 0) {
@@ -200,32 +200,31 @@ anzahl_notieren("ohne Nicht-Artikel (Börsenberichte, Tabellen)", artikel)
 
 # --- 7. DUBLETTEN ENTFERNEN --------------------------------------------------
 
-# Mehrere Werte zu einem zusammenfassen: "a | b" + "b | c" -> "a | b | c"
-vereinen <- function(x) {
-  paste(sort(unique(unlist(strsplit(x, " | ", fixed = TRUE)))), collapse = " | ")
+werte_zusammenfassen <- function(x) {
+  return(paste(sort(unique(unlist(strsplit(x, " | ", fixed = TRUE)))), collapse = " | "))
 }
 
-# Fasst die Artikel je Gruppe zu einem zusammen. Behalten wird die längste
-# Fassung (meist die vollständige); Suchanfragen und Quelldateien aller
-# Fassungen bleiben erhalten.
+# Behalten wird die längste Fassung (meist die vollständige); Suchanfragen und
+# Quelldateien aller Fassungen bleiben erhalten.
 dubletten_zusammenfuehren <- function(daten, gruppe) {
-  daten %>%
-    group_by({{ gruppe }}) %>%
-    mutate(suchanfragen = vereinen(suchanfragen),
-           quelldatei   = vereinen(quelldatei)) %>%
-    arrange(desc(nchar(text)), quelldatei, lnt_id, .by_group = TRUE) %>%
-    slice(1) %>%
-    ungroup()
+  return(
+    daten %>%
+      group_by({{ gruppe }}) %>%
+      mutate(suchanfragen = werte_zusammenfassen(suchanfragen),
+             quelldatei   = werte_zusammenfassen(quelldatei)) %>%
+      arrange(desc(nchar(text)), quelldatei, lnt_id, .by_group = TRUE) %>%
+      slice(1) %>%
+      ungroup()
+  )
 }
 
-# 7a. Gleiche Zeitung + Datum + Überschrift
 artikel <- artikel %>%
   mutate(suchanfragen = suchanfrage,
          schluessel = cov$artikel_schluessel(zeitung, datum, ueberschrift)) %>%
   dubletten_zusammenfuehren(schluessel)
 anzahl_notieren("ohne Dubletten (Zeitung + Datum + Überschrift)", artikel)
 
-# 7b. Fast gleiche Texte (z. B. Online-/Printfassung mit anderer Überschrift).
+# Fast gleiche Texte (z. B. Online-/Printfassung mit anderer Überschrift).
 # lnt_similarity vergleicht nur Artikel vom selben Tag; wir werten nur Paare
 # derselben Zeitung als Dublette (gleiche Agenturmeldung in zwei Zeitungen
 # bleibt zweimal im Korpus, weil wir Zeitungen vergleichen).
@@ -251,7 +250,7 @@ if (nrow(paare) > 0) {
 
   # Paare zu Gruppen verbinden (A~B und B~C -> A, B, C sind ein Artikel)
   gruppe <- seq_len(nrow(artikel))
-  wurzel <- function(i) { while (gruppe[i] != i) i <- gruppe[i]; i }
+  wurzel <- function(i) { while (gruppe[i] != i) i <- gruppe[i]; return(i) }
   for (k in seq_len(nrow(paare))) {
     a <- wurzel(paare$artikel_a[k])
     b <- wurzel(paare$artikel_b[k])
@@ -267,7 +266,7 @@ anzahl_notieren(sprintf("ohne Fast-Dubletten (lnt_similarity >= %.2f)", AEHNLICH
 
 id_teil <- function(x, max_zeichen) {
   x <- stringi::stri_trans_general(cov$vereinfachen(x), "Latin-ASCII")
-  str_sub(str_replace_all(x, " ", "-"), 1, max_zeichen)
+  return(str_sub(str_replace_all(x, " ", "-"), 1, max_zeichen))
 }
 
 korpus <- artikel %>%
@@ -301,7 +300,7 @@ tab <- korpus %>% count(land, zeitung) %>% arrange(land, desc(n))
 for (i in seq_len(nrow(tab))) {
   notieren(sprintf("  %-4s %-35s %6d", tab$land[i], tab$zeitung[i], tab$n[i]))
 }
-fehlend <- setdiff(zeitungen$zeitung, korpus$zeitung)
+fehlend <- setdiff(zeitungen$teilname, korpus$zeitung)
 if (length(fehlend)) {
   notieren("  Ohne Artikel im Korpus: ", paste(fehlend, collapse = ", "))
 }

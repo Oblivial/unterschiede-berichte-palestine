@@ -31,18 +31,8 @@
 #   "00_ablage/rohdaten" – liegt in 00_ablage/ und ist damit durch
 #   .gitignore geschützt. Die Volltexte sind urheberrechtlich geschützt und
 #   dürfen NICHT ins öffentliche Repo. Unterordner werden mitgelesen.
-# - SUCHBEGRIFFE_DATEI: Liste der Suchbegriffe, die wir in Nexis verwenden
-#   (collection/suchbegriffe.txt, eine vollständige Nexis-Suchanfrage pro
-#   Zeile, im Code "Suchanfrage"). Darf ins Repo, Suchbegriffe sind nicht
-#   geschützt.
-# - ZEITUNGEN_DATEI: unser Sample (collection/zeitungen.csv). Je Zeile eine
-#   überregionale Zeitung mit Land und einem regulären Ausdruck ("muster"),
-#   der auf die Quellennamen in Nexis passt (Groß-/Kleinschreibung egal).
-#   Ein Muster deckt auch Online-/Sonntagsausgaben ab, wenn gewünscht.
-#   Format wie alle CSVs im Projekt: für deutsches Excel (Semikolon, UTF-8
-#   mit BOM). In Excel speichern als "CSV UTF-8 (durch Trennzeichen getrennt)".
-#   Welche Nexis-Quellen noch keinem Muster zugeordnet sind, steht im Bericht
-#   (artikel_je_zeitung.csv, Spalte im_sample).
+# - SUCHBEGRIFFE_DATEI: Liste der Suchbegriffe
+# - ZEITUNGEN_DATEI: unser Sample (collection/zeitungen.csv).
 #
 #
 # VORAUSSETZUNGEN AN DIE EXPORTE
@@ -55,81 +45,25 @@
 #   ("Search Terms: ..."): Das Deckblatt weiß, was wirklich gesucht wurde.
 #   LexisNexisTools verwirft das Deckblatt, deshalb lesen wir diese Zeile
 #   selbst aus (Schritt 2).
-# - Herkunftsland der Zeitung (UK / DE) steht am Anfang des Dateinamens:
-#   "UK_..." bzw. "DE_..." (Rest des Namens ist frei, z. B. UK_gaza_2.DOCX).
+# - Herkunftsland der Zeitung (UK / DE) steht im Dateinamen: "UK" bzw. "DE" in
+#   Großbuchstaben, an beliebiger Stelle (z. B. UK_gaza_2.DOCX, gaza_DE.docx).
 #
 #
 # ABLAUF
 # ------
-# 1. Pakete laden (renv): LexisNexisTools, dplyr, stringr, ggplot2,
+# 1. Pakete laden (renv): u.a. LexisNexisTools, dplyr, stringr, ggplot2,
 #    quanteda und quanteda.textstats für Schritt 6.
 #
 # 2. Je DOCX-Datei die Suchanfrage aus dem Deckblatt und das Land aus dem
 #    Dateinamen lesen.
 #
-# 3. Alle DOCX-Dateien mit LexisNexisTools einlesen:
-#      lnt_read(ROHDATEN_ORDNER,
-#               file_type = "docx",
-#               end_keyword = "End of Document$|Ende des Dokuments$",
-#               remove_classification = FALSE,
-#               convert_date = FALSE)
-#    Warum diese Argumente:
-#    - end_keyword: Bei deutscher Nexis-Oberfläche enden Artikel mit
-#      "Ende des Dokuments", das Paket kennt nur "End of Document"
-#      (bekanntes, offenes Problem: github.com/JBGruber/LexisNexisTools/issues/31).
-#    - remove_classification = FALSE: Den Classification-Block schneiden
-#      wir selbst ab (Schritt 4), unser Muster kennt auch die deutschen
-#      Bezeichnungen.
-#    - convert_date = FALSE: Die automatische Datumsumwandlung scheitert,
-#      sobald deutsche und englische Artikel gemischt sind (im Test fehlte bei
-#      26 von 125 Artikeln das Datum). Datum stattdessen selbst umwandeln
-#      (datum_umwandeln()): englisch "December 7, 2026" / deutsch
-#      "7. Dezember 2026". Die Schreibweise der deutschen Exporte war beim
-#      Schreiben noch nicht geprüft: Artikel ohne erkennbares Datum stehen im
-#      Bericht (auffaelligkeiten.csv), dann ggf. datum_umwandeln() anpassen.
+# 3. Alle DOCX-Dateien mit LexisNexisTools einlesen
 #
-# 4. Den Classification-Block am Ende jedes Artikels aus dem Text entfernen
-#    und NICHT auswerten: Nexis erklärt nirgends, wie Language, Geographic,
-#    Subject usw. zustande kommen, damit sind sie für uns unbrauchbar. Im Text
-#    würden die Schlagwörter (z. B. "GENOCIDE (89%)") sonst als Wörter des
-#    Artikels zählen.
-#    Die Sprache folgt aus dem Land im Dateinamen: UK = Englisch ("en"),
-#    DE = Deutsch ("de").
+# 4. Bericht über die Abdeckung der Grundgesamtheit nach collection/coverage.
 #
-# 5. Bericht nach collection/coverage. Alle Zählungen stehen in EINER Datei,
-#    uebersicht.csv (eine Zeile je Zahl: bereich, merkmal, UK, DE, gesamt;
-#    in Excel nach "bereich" filtern). Daneben nur auffaelligkeiten.csv
-#    (die einzelnen auffälligen Artikel zum Nachprüfen) und die Grafik.
-#    Inhalt der Übersicht:
-#    - Artikel gesamt und je Datei/Suchanfrage
-#    - Überschneidung: wie viele Artikel von mehreren Suchanfragen gefunden
-#      wurden (gleicher Artikel = gleiche Zeitung + Datum + Überschrift)
-#    - Artikel je Land (UK / DE) und je Zeitung
-#    - Artikel je Jahr bzw. Monat, getrennt nach Land; dazu vor/nach dem
-#      07.10.2023 (zentral für die Forschungsfrage)
-#    - Auffälligkeiten: Artikel ohne erkennbares Datum, außerhalb von
-#      2020-01-01 bis 2026-12-31, aus nicht überregionalen Quellen,
-#      Nicht-Artikel wie Börsenberichte ("Market Pulse", "Market Daily")
-#    - Beide Grafiken zählen in ZELLEN statt Kalendermonaten: Zeiträume der
-#      Länge ZELLE_LAENGE (Einstellung, z. B. "1 month" oder "30 days"), vom
-#      07.10.2023 aus gezählt (Zelle +1 = 07.10.–06.11.2023, Zelle -1 =
-#      07.09.–06.10.2023), nur im Korpus-Zeitraum ±1 Jahr. Grund: Später
-#      ziehen wir Stichproben mit gleich vielen Artikeln je Zelle und Zeitung,
-#      die Grafiken zeigen, wie gut die Zellen gefüllt sind.
-#    - Histogramm coverage/datespread.png: Artikel je Zelle (x), Anteil der
-#      Zeitungen als Teil vom Balken (y), UK und DE im selben Balken. Farben
-#      je Zeitung sind Abwandlungen der Länderfarbe (UK blau, DE orange),
-#      siehe zeitung_farben()
-#    - Liniengrafik coverage/suchanfragen_zeit.png: Funde je Suchanfrage und
-#      Zelle, UK und DE untereinander, Farben ebenso aus der Länderfarbe.
-#      Ein Artikel zählt hier bei jeder Suchanfrage, die ihn fand.
-#    Jeder Artikel zählt einmal (Dubletten über Suchanfragen hinweg
-#    zusammengefasst); Ausnahme: Zählung je Datei.
-#
-# 6. Begriffsfindung (Exposé: "R-Skript, um weitere für das Thema relevante
-#    Suchbegriffe zu entdecken") über Kookkurrenz:
+# 5. Begriffsfindung über Kookkurrenz:
 #    - je Sprache (UK-Dateien Englisch, DE-Dateien Deutsch) die Wörter im
-#      Umfeld (±FENSTER Wörter) der bisherigen Suchbegriffe mit dem
+#      Umfeld der bisherigen Suchbegriffe mit dem
 #      restlichen Text vergleichen (Keyness, Chi²). Wörter, die im Umfeld
 #      der Suchbegriffe deutlich häufiger vorkommen als sonst, sind
 #      Kandidaten für neue Suchbegriffe.
@@ -197,23 +131,11 @@ if (!identical(normalizePath(Sys.getenv("RENV_PROJECT"), "/", mustWork = FALSE),
 
 
 # --- 1. PAKETE ---------------------------------------------------------------
-# Bringt die Projektbibliothek auf den Stand von renv.lock: installiert
-# fehlende Pakete (z. B. nach dem Klonen oder auf einem neuen Rechner) und
-# passt Versionen an, wenn jemand renv.lock aktualisiert hat. Ist alles
-# aktuell, passiert nichts. Neue Pakete kommen so ins Projekt:
-# renv::install("paket"), dann renv::snapshot() und renv.lock committen.
+# Bringt die Projektbibliothek auf den Stand von renv.lock
 
+renv::status()
 renv::restore(prompt = FALSE)
 
-pakete <- c("LexisNexisTools", "dplyr", "stringr", "ggplot2",
-            "quanteda", "quanteda.textstats")
-fehlend <- pakete[!vapply(pakete, requireNamespace, logical(1), quietly = TRUE)]
-if (length(fehlend) > 0) {
-  stop("Diese Pakete fehlen auch nach renv::restore(): ",
-       paste(fehlend, collapse = ", "),
-       "\nStehen sie in renv.lock? Sonst: renv::install() und renv::snapshot().",
-       call. = FALSE)
-}
 # Einzeln ausgeschrieben (keine Schleife), damit renv erkennt, welche Pakete
 # das Projekt braucht. Sonst entfernt renv::snapshot() sie aus renv.lock.
 suppressPackageStartupMessages({
@@ -228,111 +150,56 @@ suppressPackageStartupMessages({
 
 # --- FUNKTIONEN (werden auch von corpus.R benutzt) ---------------------------
 
-# Prüft, ob wir im Projektordner arbeiten (alle Pfade sind relativ dazu).
-projektordner_pruefen <- function() {
-  if (!file.exists("unterschiede-berichte-palestine.Rproj")) {
-    stop("Arbeitsverzeichnis ist nicht der Projektordner. ",
-         "Bitte das RStudio-Projekt öffnen (oder setwd() auf den Projektordner).")
-  }
-}
-
-# Schritt 2a: Land aus dem Dateinamen ("UK_..." / "DE_...").
-land_aus_dateiname <- function(dateiname) {
-  land <- str_match(toupper(basename(dateiname)), "^(UK|DE)[_ -]")[, 2]
-  if (any(is.na(land))) {
-    warning("Kein Land (UK_/DE_) im Dateinamen: ",
-            paste(basename(dateiname[is.na(land)]), collapse = ", "),
+laender_aus_dateinamen <- function(dateinamen) {
+  namen <- basename(dateinamen)
+  laender <- case_when(
+    str_detect(namen, "UK") ~ "UK",
+    str_detect(namen, "DE") ~ "DE",
+    .default = NA_character_
+  )
+  if (any(is.na(laender))) {
+    warning("Kein Land (UK/DE in Großbuchstaben) im Dateinamen: ",
+            paste(namen[is.na(laender)], collapse = ", "),
             call. = FALSE)
   }
-  land
+  return(laender)
 }
 
-# Schritt 2b: Suchanfrage aus dem Deckblatt ("Search Terms: ...").
-# Liest den Text der DOCX direkt (eine DOCX ist ein ZIP mit word/document.xml).
-deckblatt_lesen <- function(datei) {
+# lnt_read() verwirft das Deckblatt, deshalb lesen wir es selbst. Eine DOCX
+# ist ein ZIP, der Text steht in word/document.xml.
+suchanfrage_aus_deckblatt <- function(datei) {
   xml <- xml2::read_xml(unz(datei, "word/document.xml"))
   absaetze <- xml2::xml_text(xml2::xml_find_all(xml, "//w:p", xml2::xml_ns(xml)))
-  # Nur die ersten Absätze gehören zum Deckblatt
-  absaetze <- str_squish(head(absaetze, 60))
+  absaetze <- str_squish(absaetze)
   zeile <- absaetze[str_detect(absaetze, "^(Search Terms|Suchbegriffe):")][1]
   if (is.na(zeile)) {
-    warning("Kein 'Search Terms:' im Deckblatt von ", basename(datei), call. = FALSE)
+    warning("Kein 'Search Terms:' in ", basename(datei), call. = FALSE)
     return(NA_character_)
   }
-  suchanfrage_vereinheitlichen(str_remove(zeile, "^[^:]+:"))
+  suchanfrage <- str_remove(zeile, "^[^:]+:\\s*")
+  # Klein geschrieben, genau wie in suchanfragen_lesen(): Groß-/Kleinschreibung
+  # spielt bei Suchanfragen keine Rolle, aber Vergleiche mit suchbegriffe.txt
+  # (und alle Zählungen) funktionieren nur, wenn beide Quellen gleich aussehen.
+  return(str_to_lower(suchanfrage))
 }
 
-# Schritt 3: Datum selbst umwandeln.
-# Englisch "December 7, 2026 Monday", deutsch "7. Dezember 2026 Montag".
-# Monate werden über die ersten drei Buchstaben erkannt (deckt auch
-# Abkürzungen wie "Sept." oder "Jänner" ab).
-MONATE <- c(jan = 1, jän = 1, feb = 2, mar = 3, mär = 3, mae = 3, apr = 4,
-            may = 5, mai = 5, jun = 6, jul = 7, aug = 8, sep = 9, oct = 10,
-            okt = 10, nov = 11, dec = 12, dez = 12)
-
-datum_umwandeln <- function(x) {
-  monat_nr <- function(name) unname(MONATE[str_sub(str_to_lower(name), 1, 3)])
-  ergebnis <- rep(as.Date(NA), length(x))
-
-  en <- str_match(x, "([A-Za-z]+)\\.? (\\d{1,2}), (\\d{4})")
-  ok <- !is.na(en[, 1]) & !is.na(monat_nr(en[, 2]))
-  ergebnis[ok] <- as.Date(sprintf("%s-%02d-%02d", en[ok, 4],
-                                  monat_nr(en[ok, 2]), as.integer(en[ok, 3])))
-
-  de <- str_match(x, "(\\d{1,2})\\. ?([[:alpha:]]+)\\.? (\\d{4})")
-  ok <- is.na(ergebnis) & !is.na(de[, 1]) & !is.na(monat_nr(de[, 3]))
-  ergebnis[ok] <- as.Date(sprintf("%s-%02d-%02d", de[ok, 4],
-                                  monat_nr(de[ok, 3]), as.integer(de[ok, 2])))
-
-  iso <- str_match(x, "\\d{4}-\\d{2}-\\d{2}")[, 1]
-  ok <- is.na(ergebnis) & !is.na(iso)
-  ergebnis[ok] <- as.Date(iso[ok])
-  ergebnis
-}
-
-# Schritt 4: Classification-Block (ab der Zeile "Classification" bis zum
-# Ende) aus dem Text entfernen. Der Inhalt wird nicht ausgewertet.
-CLASSIFICATION_MUSTER <- "(?s)\\n\\s*(Classification|Klassifikation|Klassifizierung)\\s*\\n.*$"
-
-classification_entfernen <- function(text) {
-  str_trim(str_remove(text, CLASSIFICATION_MUSTER))
-}
-
-# Sprache aus dem Land (Dateiname): UK -> "en", DE -> "de".
-sprache_aus_land <- function(land) {
-  unname(c(UK = "en", DE = "de")[land])
-}
-
-# Schritte 2–4 zusammen: eine Zeile pro Artikel und Datei.
-# Ein Artikel, der in mehreren Dateien steht, kommt hier mehrfach vor.
 rohdaten_einlesen <- function(ordner) {
   dateien <- list.files(ordner, recursive = TRUE, full.names = TRUE)
   ist_docx <- str_detect(dateien, regex("\\.docx$", ignore_case = TRUE)) &
     !str_starts(basename(dateien), fixed("~$"))   # Word-Sperrdateien
-  if (any(!ist_docx)) {
-    message("Ignoriert (kein DOCX): ",
-            paste(basename(dateien[!ist_docx]), collapse = ", "))
-  }
   dateien <- dateien[ist_docx]
   if (length(dateien) == 0) stop("Keine DOCX-Dateien in ", ordner)
-  if (anyDuplicated(basename(dateien))) {
-    stop("Dateinamen doppelt (auch in Unterordnern nicht erlaubt): ",
-         paste(unique(basename(dateien)[duplicated(basename(dateien))]),
-               collapse = ", "))
-  }
 
-  # Schritt 2
   dateiinfo <- tibble(
     quelldatei  = basename(dateien),
-    land        = land_aus_dateiname(dateien),
-    suchanfrage = vapply(dateien, deckblatt_lesen, character(1), USE.NAMES = FALSE)
+    land        = laender_aus_dateinamen(dateien),
+    suchanfrage = vapply(dateien, suchanfrage_aus_deckblatt, character(1), USE.NAMES = FALSE)
   )
 
-  # Schritt 3
   ln <- lnt_read(dateien,
                  file_type = "docx",
                  end_keyword = "End of Document$|Ende des Dokuments$",
-                 remove_classification = FALSE,
+                 remove_classification = TRUE,
                  convert_date = FALSE,
                  verbose = FALSE)
 
@@ -343,79 +210,55 @@ rohdaten_einlesen <- function(ordner) {
       quelldatei   = basename(Source_File),
       quelle       = str_squish(Newspaper),   # Quellenname laut Nexis
       datum_roh    = Date,
-      datum        = datum_umwandeln(Date),
       ueberschrift = str_squish(Headline),
       autor        = str_squish(str_remove(Author, "^(By|Von) ")),
       rubrik       = str_squish(Section),
       wortzahl     = as.integer(str_remove_all(str_extract(Length, "\\d[\\d.,]*"), "[.,]")),
-      text         = classification_entfernen(Article)   # Schritt 4
+      text         = str_trim(Article)
     ) %>%
     left_join(dateiinfo, by = "quelldatei") %>%
-    mutate(sprache = sprache_aus_land(land)) %>%
+    mutate(
+      sprache = unname(c(UK = "en", DE = "de")[land]),
+      # stringi (ICU) statt as.Date(): Monatsnamen mit as.Date() hängen von der
+      # Sprache des Betriebssystems ab, nicht von der des Exports.
+      datum   = case_when(
+        sprache == "de" ~ as.Date(stringi::stri_datetime_parse(
+          datum_roh, "EEEE d. MMMM y", locale = "de", tz = "UTC")),
+        sprache == "en" ~ as.Date(stringi::stri_datetime_parse(
+          datum_roh, "MMMM d, y", locale = "en", tz = "UTC"))
+      )
+    ) %>%
+    relocate(datum, .after = datum_roh) %>%
     relocate(text, .after = last_col())
+  return(artikel)
 }
 
-# Groß-/Kleinschreibung spielt bei Suchanfragen keine Rolle. Deshalb werden
-# Suchanfragen aus Deckblatt und suchbegriffe.txt gleich beim Einlesen klein
-# geschrieben und Leerzeichen vereinheitlicht:
-# Gaza OR "West Bank" und gaza or "west bank" sind dieselbe Anfrage.
-# Alle Zählungen, Vergleiche, Grafiken und der Korpus sehen nur diese Form.
-suchanfrage_vereinheitlichen <- function(x) {
-  str_to_lower(str_squish(x))
-}
-
-suchanfragen_lesen <- function(datei) {
-  if (!file.exists(datei)) {
-    warning("Suchbegriffsliste fehlt: ", datei, call. = FALSE)
-    return(character(0))
-  }
+# Die suchbegriffe.txt sprich diese funktion dient zu validierung und sortierung,
+# die eigentliche zuordnung kommt aus der Artikeldatei selbst
+suchanfragen_lesen <- function(pfad) {
   # "UTF-8-BOM": liest UTF-8 mit und ohne BOM (z. B. vom Windows-Editor)
-  verbindung <- file(datei, encoding = "UTF-8-BOM")
-  on.exit(close(verbindung))
-  zeilen <- str_squish(readLines(verbindung, warn = FALSE))
-  unique(suchanfrage_vereinheitlichen(zeilen[zeilen != "" & !str_starts(zeilen, "#")]))
+  datei <- file(pfad, encoding = "UTF-8-BOM")
+  on.exit(close(datei))
+  zeilen <- str_squish(readLines(datei, warn = FALSE))
+  suchanfragen <- zeilen[zeilen != "" & !str_starts(zeilen, "#")]
+  # Klein geschrieben, genau wie in suchanfrage_aus_deckblatt(): Gaza OR "West
+  # Bank" und gaza or "west bank" sind dieselbe Anfrage. Alle Zählungen,
+  # Vergleiche, Grafiken und der Korpus sehen nur diese Form.
+  return(unique(str_to_lower(suchanfragen)))
 }
 
 # CSV-Format für deutsches Excel: Semikolon als Trennzeichen, Komma als
 # Dezimalzeichen (write.csv2/read.csv2) und UTF-8 mit BOM, sonst zeigt
 # Excel Umlaute falsch an. Gilt für alle CSVs des Projekts.
 csv_speichern <- function(daten, pfad) {
-  verbindung <- file(pfad, open = "w", encoding = "UTF-8")
-  on.exit(close(verbindung))
-  writeLines("\ufeff", verbindung, sep = "")   # BOM: "diese Datei ist UTF-8"
-  write.csv2(daten, verbindung, row.names = FALSE, na = "")
+  datei <- file(pfad, open = "w", encoding = "UTF-8")
+  on.exit(close(datei))
+  writeLines("\ufeff", datei, sep = "")   # BOM: "diese Datei ist UTF-8"
+  write.csv2(daten, datei, row.names = FALSE, na = "")
 }
 
-# zeitungen.csv wird in Excel bearbeitet. Dort speichern als
-# "CSV UTF-8 (durch Trennzeichen getrennt)", sonst gehen Umlaute kaputt.
-zeitungen_lesen <- function(datei) {
-  zeitungen <- read.csv2(datei, fileEncoding = "UTF-8-BOM", stringsAsFactors = FALSE)
-  if (!all(c("zeitung", "land", "muster") %in% names(zeitungen))) {
-    stop(datei, " braucht die Spalten zeitung;land;muster, getrennt durch ",
-         "Semikolon. Gefunden: ", paste(names(zeitungen), collapse = ", "),
-         call. = FALSE)
-  }
-  if (!all(validUTF8(unlist(zeitungen)))) {
-    stop(datei, " ist nicht UTF-8. In Excel speichern als ",
-         "\"CSV UTF-8 (durch Trennzeichen getrennt)\".", call. = FALSE)
-  }
-  zeitungen
-}
-
-# Nexis-Quellenname -> Zeitung aus unserem Sample (NA = nicht im Sample).
-zeitung_zuordnen <- function(quelle, zeitungen) {
-  treffer <- vapply(zeitungen$muster,
-                    function(m) str_detect(quelle, regex(m, ignore_case = TRUE)),
-                    logical(length(quelle)))
-  treffer <- matrix(treffer, nrow = length(quelle))
-  treffer[is.na(treffer)] <- FALSE
-  mehrfach <- unique(quelle[rowSums(treffer) > 1])
-  if (length(mehrfach)) {
-    warning("Quelle passt auf mehrere Zeitungen in zeitungen.csv (erste gilt): ",
-            paste(mehrfach, collapse = ", "), call. = FALSE)
-  }
-  erste <- apply(treffer, 1, function(z) if (any(z)) which(z)[1] else NA_integer_)
-  zeitungen$zeitung[erste]
+zeitungen_aus_quellen <- function(quellen, zeitungen) {
+  return(str_extract(str_to_lower(quellen), str_flatten(zeitungen$teilname, "|")))
 }
 
 # Farben für die Grafiken. Jede Zeitung bzw. Suchanfrage bekommt eine
@@ -424,11 +267,10 @@ zeitung_zuordnen <- function(quelle, zeitungen) {
 LAENDER_FARBEN <- c(UK = "#257de0", DE = "#f47230")
 ANDERE_FARBE   <- "#9c9c9c"   # Quellen außerhalb des Samples
 
-# n Abwandlungen einer Farbe im HCL-Farbraum: Helligkeit ±25 und Farbton ±10
-# Grad um die Ausgangsfarbe, Buntheit bleibt. Helle und dunkle Töne wechseln
-# sich in der Reihenfolge ab, damit Nachbarn (Teile eines Balkens, Einträge
-# der Legende) gut zu unterscheiden sind. max_helligkeit: für dünne Linien
-# niedriger setzen, sonst sind die hellsten Töne auf Weiß kaum zu sehen.
+# Helle und dunkle Töne wechseln sich in der Reihenfolge ab, damit Nachbarn
+# (Teile eines Balkens, Einträge der Legende) gut zu unterscheiden sind.
+# max_helligkeit: für dünne Linien niedriger setzen, sonst sind die hellsten
+# Töne auf Weiß kaum zu sehen.
 farbtoene <- function(basis, n, max_helligkeit = 85) {
   if (n <= 1) return(rep(basis, n))
   luv <- grDevices::convertColor(t(grDevices::col2rgb(basis)) / 255,
@@ -442,13 +284,12 @@ farbtoene <- function(basis, n, max_helligkeit = 85) {
   k <- ceiling(n / 2)
   abwechselnd <- as.vector(rbind(seq_len(k), k + seq_len(k)))
   abwechselnd <- abwechselnd[abwechselnd <= n]
-  grDevices::hcl(h = farbton + seq(-10, 10, length.out = n),
-                 c = buntheit, l = stufen[abwechselnd], fixup = TRUE)
+  return(grDevices::hcl(h = farbton + seq(-10, 10, length.out = n),
+                        c = buntheit, l = stufen[abwechselnd], fixup = TRUE))
 }
 
-# Zellen um den Stichtag (siehe ZELLE_LAENGE): eine Zeile je Zelle mit
-# Nummer (-k ... -1, +1 ... +m, keine 0), Beginn und Ende. Geht der Zeitraum
-# nicht glatt auf, ist die äußerste Zelle kürzer (vollstaendig = FALSE).
+# Geht der Zeitraum nicht glatt auf, ist die äußerste Zelle kürzer
+# (vollstaendig = FALSE).
 zellen_bilden <- function(von = KORPUS_VON, bis = KORPUS_BIS,
                           laenge = ZELLE_LAENGE, stichtag = STICHTAG) {
   naechste <- function(d, richtung = "") seq(d, by = paste0(richtung, laenge), length.out = 2)[2]
@@ -462,76 +303,71 @@ zellen_bilden <- function(von = KORPUS_VON, bis = KORPUS_BIS,
   if (tail(grenzen, 1) == von) {            # Zeitraum geht glatt auf
     ende_vor <- head(ende_vor, -1); beginn_vor <- head(beginn_vor, -1)
   }
-  tibble(zelle  = c(-seq_along(beginn_vor), seq_along(beginn_nach)),
-         beginn = c(beginn_vor, beginn_nach),
-         ende   = c(ende_vor, ende_nach)) %>%
-    mutate(vollstaendig = beginn >= von & ende <= bis,
-           beginn = pmax(beginn, von), ende = pmin(ende, bis)) %>%
-    arrange(zelle)
+  return(
+    tibble(zelle  = c(-seq_along(beginn_vor), seq_along(beginn_nach)),
+           beginn = c(beginn_vor, beginn_nach),
+           ende   = c(ende_vor, ende_nach)) %>%
+      mutate(vollstaendig = beginn >= von & ende <= bis,
+             beginn = pmax(beginn, von), ende = pmin(ende, bis)) %>%
+      arrange(zelle)
+  )
 }
 
-# Zellennummer für jedes Datum (NA außerhalb des Zeitraums).
-zelle_zuordnen <- function(datum, zellen) {
-  i <- findInterval(as.numeric(datum), as.numeric(zellen$beginn))
+zellennummern_aus_datumsangaben <- function(datumsangaben, zellen) {
+  i <- findInterval(as.numeric(datumsangaben), as.numeric(zellen$beginn))
   i[i == 0] <- NA
-  ifelse(!is.na(i) & datum <= zellen$ende[i], zellen$zelle[i], NA_integer_)
+  return(ifelse(!is.na(i) & datumsangaben <= zellen$ende[i], zellen$zelle[i], NA_integer_))
 }
 
-# Achsenbeschriftung: nur die Nummer ("+1", "-1"); "*" = verkürzte Zelle
-# am Rand. Die Einheit steht im Achsentitel (zellen_einheit()).
+# Die Einheit steht im Achsentitel (zellen_einheit()), deshalb nur die Nummer.
+# "*" = verkürzte Zelle am Rand.
 zellen_beschriftung <- function(zellen) {
-  paste0(if_else(zellen$zelle > 0, "+", "-"), abs(zellen$zelle),
-         if_else(zellen$vollstaendig, "", "*"))
+  return(paste0(if_else(zellen$zelle > 0, "+", "-"), abs(zellen$zelle),
+                if_else(zellen$vollstaendig, "", "*")))
 }
 
-# Einheit einer Zelle auf Deutsch, aus ZELLE_LAENGE: "1 month" -> "Monate",
-# "2 months" -> "Zellen à 2 Monate", "30 days" -> "Zellen à 30 Tage".
 zellen_einheit <- function(laenge = ZELLE_LAENGE) {
   teile <- str_match(str_to_lower(str_squish(laenge)), "^(\\d*) ?([a-z]+?)s?$")
   anzahl  <- if (is.na(teile[1]) || teile[2] == "") 1 else as.integer(teile[2])
   einheit <- c(day = "Tage", week = "Wochen", month = "Monate",
                quarter = "Quartale", year = "Jahre")[teile[3]]
   if (is.na(einheit)) return(paste("Zellen à", laenge))
-  if (anzahl == 1) einheit else paste("Zellen à", anzahl, einheit)
+  return(if (anzahl == 1) einheit else paste("Zellen à", anzahl, einheit))
 }
 
-# Benannter Vektor Zeitung -> Farbe, dazu "andere Quelle" in Grau.
 zeitung_farben <- function(zeitungen) {
   farben <- unlist(lapply(names(LAENDER_FARBEN), function(land) {
-    namen <- zeitungen$zeitung[zeitungen$land == land]
-    setNames(farbtoene(LAENDER_FARBEN[[land]], length(namen)), namen)
+    namen <- zeitungen$teilname[zeitungen$land == land]
+    return(setNames(farbtoene(LAENDER_FARBEN[[land]], length(namen)), namen))
   }))
-  c(farben, "andere Quelle" = ANDERE_FARBE)
+  return(c(farben, "andere Quelle" = ANDERE_FARBE))
 }
 
-# Nicht-Artikel: Überschrift passt auf NICHT_ARTIKEL_MUSTER oder der Text ist
-# im Wesentlichen eine Tabelle (mind. 20 Zeilen, über die Hälfte davon mit
-# höchstens 3 Wörtern – so sehen die Börsenberichte aus).
+# Börsenberichte bestehen aus vielen sehr kurzen Zeilen.
 ist_tabelle <- function(text) {
-  vapply(str_split(text, "\n"), function(zeilen) {
+  return(vapply(str_split(text, "\n"), function(zeilen) {
     zeilen <- str_squish(zeilen)
     zeilen <- zeilen[zeilen != ""]
-    length(zeilen) >= 20 && mean(str_count(zeilen, "\\S+") <= 3) > 0.5
-  }, logical(1))
+    return(length(zeilen) >= 20 && mean(str_count(zeilen, "\\S+") <= 3) > 0.5)
+  }, logical(1)))
 }
 
 ist_nicht_artikel <- function(ueberschrift, text, muster = NICHT_ARTIKEL_MUSTER) {
-  str_detect(coalesce(ueberschrift, ""), regex(muster, ignore_case = TRUE)) |
-    ist_tabelle(text)
+  return(str_detect(coalesce(ueberschrift, ""), regex(muster, ignore_case = TRUE)) |
+           ist_tabelle(text))
 }
 
-# Gleicher Artikel = gleiche Zeitung + Datum + Überschrift.
-# Vergleich ohne Groß-/Kleinschreibung, Satzzeichen und Leerzeichen.
 vereinfachen <- function(x) {
-  str_squish(str_replace_all(str_to_lower(coalesce(x, "")), "[^[:alnum:]]+", " "))
+  return(str_squish(str_replace_all(str_to_lower(coalesce(x, "")), "[^[:alnum:]]+", " ")))
 }
 
+# Gleicher Artikel = gleiche Zeitung + Datum + Überschrift. Verglichen wird
+# ohne Groß-/Kleinschreibung, Satzzeichen und Leerzeichen.
 artikel_schluessel <- function(zeitung, datum, ueberschrift) {
-  paste(vereinfachen(zeitung), format(datum), vereinfachen(ueberschrift), sep = " | ")
+  return(paste(vereinfachen(zeitung), format(datum), vereinfachen(ueberschrift), sep = " | "))
 }
 
-# Nexis-Suchanfrage -> einzelne Wörter/Phrasen als quanteda-Muster.
-# "gaza OR "west bank"" -> c("gaza", "west bank"); Nexis-Platzhalter:
+# quanteda kennt die Nexis-Platzhalter nicht und braucht eigene:
 # ! (beliebige Endung) -> *, * (ein Zeichen) -> ?
 begriffe_zerlegen <- function(anfragen) {
   teile <- unlist(lapply(anfragen[!is.na(anfragen)], function(a) {
@@ -541,15 +377,14 @@ begriffe_zerlegen <- function(anfragen) {
     rest <- str_remove_all(rest, regex("\\b(and not|and|or|not|w/\\w+|pre/\\w+|near/\\w+)\\b",
                                        ignore_case = TRUE))
     rest <- str_remove_all(rest, "[()]")
-    c(phrasen, str_split(str_squish(rest), " ")[[1]])
+    return(c(phrasen, str_split(str_squish(rest), " ")[[1]]))
   }))
   teile <- str_to_lower(str_squish(teile))
   teile <- str_replace_all(teile, fixed("*"), "?")
   teile <- str_replace_all(teile, fixed("!"), "*")
-  unique(teile[nchar(teile) >= 2])
+  return(unique(teile[nchar(teile) >= 2]))
 }
 
-# Schritt 6: Kookkurrenz-Vorschläge für eine Sprache.
 suchvorschlaege <- function(texte, muster, sprache, fenster = FENSTER,
                             min_haeufigkeit = MIN_HAEUFIGKEIT,
                             max_vorschlaege = MAX_VORSCHLAEGE) {
@@ -592,30 +427,27 @@ suchvorschlaege <- function(texte, muster, sprache, fenster = FENSTER,
   } else {
     ausdruecke <- NULL
   }
-  list(woerter = woerter, ausdruecke = ausdruecke)
+  return(list(woerter = woerter, ausdruecke = ausdruecke))
 }
 
 
 # --- BERICHT -----------------------------------------------------------------
-# Läuft nicht, wenn corpus.R dieses Skript nur für die Funktionen lädt.
-
+# Läuft nicht, wenn dieses Skript nur für die Funktionen geladen wird (z.B. von corpus.R).
 if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE))) {
 
-  projektordner_pruefen()
   dir.create(AUSGABE_ORDNER, showWarnings = FALSE, recursive = TRUE)
   bericht_speichern <- function(daten, name) {
     csv_speichern(daten, file.path(AUSGABE_ORDNER, name))
   }
 
-  # Schritte 2–4
   artikel   <- rohdaten_einlesen(ROHDATEN_ORDNER)
   anfragen  <- suchanfragen_lesen(SUCHBEGRIFFE_DATEI)
-  zeitungen <- zeitungen_lesen(ZEITUNGEN_DATEI)
+  zeitungen <- read.csv2(ZEITUNGEN_DATEI, fileEncoding = "UTF-8-BOM")
 
   artikel <- artikel %>%
     mutate(
-      zeitung      = zeitung_zuordnen(quelle, zeitungen),
-      land_laut_liste = zeitungen$land[match(zeitung, zeitungen$zeitung)],
+      zeitung      = zeitungen_aus_quellen(quelle, zeitungen),
+      land_laut_liste = zeitungen$land[match(zeitung, zeitungen$teilname)],
       schluessel   = artikel_schluessel(coalesce(zeitung, quelle),
                                         coalesce(format(datum), datum_roh),
                                         ueberschrift),
@@ -646,18 +478,18 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
                 gesamt = n(), .groups = "drop") %>%
       mutate(merkmal = as.character(merkmal))
     if (nach_anzahl) tabelle <- arrange(tabelle, desc(gesamt), merkmal)
-    mutate(tabelle, bereich = bereich, .before = 1)
+    return(mutate(tabelle, bereich = bereich, .before = 1))
   }
   # Merkmale ohne einen einzigen Artikel als Zeile mit 0
   nullzeilen <- function(bereich, merkmale) {
-    tibble(bereich = rep(bereich, length(merkmale)), merkmal = merkmale,
-           UK = 0L, DE = 0L, gesamt = 0L)
+    return(tibble(bereich = rep(bereich, length(merkmale)), merkmal = merkmale,
+                  UK = 0L, DE = 0L, gesamt = 0L))
   }
 
   mit_datum <- ohne_dubletten %>% filter(!is.na(datum))
   vor_nach  <- function(datum) {
-    factor(if_else(datum < STICHTAG, "vor 7.10.2023", "ab 7.10.2023"),
-           levels = c("vor 7.10.2023", "ab 7.10.2023"))
+    return(factor(if_else(datum < STICHTAG, "vor 7.10.2023", "ab 7.10.2023"),
+                  levels = c("vor 7.10.2023", "ab 7.10.2023")))
   }
 
   # Auffälligkeiten: eine Zeile pro Artikel und Grund (-> auffaelligkeiten.csv)
@@ -682,7 +514,7 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
     left_join(ohne_dubletten %>% select(schluessel, land), by = "schluessel")
 
   fehlende_anfragen   <- setdiff(anfragen, artikel$suchanfrage)
-  sample_ohne_artikel <- setdiff(zeitungen$zeitung, ohne_dubletten$zeitung)
+  sample_ohne_artikel <- setdiff(zeitungen$teilname, ohne_dubletten$zeitung)
 
   uebersicht <- bind_rows(
     zaehlen(artikel %>% distinct(quelldatei, land), "Gesamt", "Dateien"),
@@ -724,7 +556,7 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
                           format(KORPUS_BIS, "%d.%m.%Y"))
   # skalen = NULL: UK und DE in einem Feld; sonst je Land ein Feld untereinander
   zellen_achse <- function(skalen = NULL) {
-    list(
+    return(list(
       geom_vline(xintercept = sum(zellen$zelle < 0) + 0.5,
                  linetype = "dashed", colour = "#666666"),
       scale_x_discrete(labels = function(b) setNames(zellen_beschriftung(zellen), zellen$zelle)[b],
@@ -737,17 +569,19 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
             axis.text.x = element_text(size = 9),
             strip.text = element_text(face = "bold", hjust = 0),
             legend.position = "right")
-    )
+    ))
   }
   zellen_text <- paste0(
     zellen_einheit(), " ab dem ", format(STICHTAG, "%d.%m.%Y"), " (gestrichelt)",
     if (!all(zellen$vollstaendig)) "; * = verkürzte Zelle am Rand des Zeitraums" else "")
   in_zellen <- function(daten) {
-    daten %>%
-      mutate(zelle = zelle_zuordnen(datum, zellen)) %>%
-      filter(!is.na(zelle), land %in% names(LAENDER_FARBEN)) %>%
-      mutate(zelle = factor(zelle, levels = zellen$zelle),
-             land  = factor(land, levels = names(LAENDER_FARBEN)))
+    return(
+      daten %>%
+        mutate(zelle = zellennummern_aus_datumsangaben(datum, zellen)) %>%
+        filter(!is.na(zelle), land %in% names(LAENDER_FARBEN)) %>%
+        mutate(zelle = factor(zelle, levels = zellen$zelle),
+               land  = factor(land, levels = names(LAENDER_FARBEN)))
+    )
   }
 
   # 5b. Histogramm: Artikel je Zelle, Anteil der Zeitungen im Balken
@@ -766,7 +600,7 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
            title = paste0("Artikel je Zelle und Zeitung (", zeitraum_text, ")"),
            subtitle = paste("Jeder Artikel einmal gezählt, auch wenn mehrere",
                             "Suchanfragen ihn fanden; grau = Quelle nicht im Sample"))
-    ggsave(file.path(AUSGABE_ORDNER, "datespread.png"), grafik,
+    ggsave(file.path(AUSGABE_ORDNER, "zeitungen_zeit.png"), grafik,
            width = 12, height = 5.5, dpi = 150, bg = "white")
   }
 
@@ -784,8 +618,8 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
     farben <- unlist(lapply(names(LAENDER_FARBEN), function(l) {
       vorhanden <- unique(funde$suchanfrage[funde$land == l])
       a <- c(intersect(anfragen, vorhanden), sort(setdiff(vorhanden, anfragen)))
-      setNames(farbtoene(LAENDER_FARBEN[[l]], length(a), max_helligkeit = 72),
-               if (length(a)) paste0(l, ": ", a) else character(0))
+      return(setNames(farbtoene(LAENDER_FARBEN[[l]], length(a), max_helligkeit = 72),
+                      if (length(a)) paste0(l, ": ", a) else character(0)))
     }))
     # Zellen ohne Fund als 0, damit die Linie dort auf null fällt
     verlauf <- funde %>%
@@ -819,7 +653,7 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
   )
   tabelle_als_text <- function(t) {
     if (is.null(t) || nrow(t) == 0) return("(nichts gefunden)")
-    capture.output(print(t, row.names = FALSE))
+    return(capture.output(print(t, row.names = FALSE)))
   }
   sprachen <- c(en = "Englisch", de = "Deutsch")
   for (kuerzel in names(sprachen)) {
@@ -853,6 +687,6 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
         paste(sample_ohne_artikel, collapse = ", "), "\n")
   }
   cat("\nVollständig in", file.path(AUSGABE_ORDNER, "uebersicht.csv"),
-      "\nDazu auffaelligkeiten.csv, datespread.png, suchanfragen_zeit.png",
+      "\nDazu auffaelligkeiten.csv, zeitungen_zeit.png, suchanfragen_zeit.png",
       "und suchvorschlaege.txt\n")
 }
