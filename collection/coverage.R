@@ -77,8 +77,9 @@
 #    - end_keyword: Bei deutscher Nexis-Oberfläche enden Artikel mit
 #      "Ende des Dokuments", das Paket kennt nur "End of Document"
 #      (bekanntes, offenes Problem: github.com/JBGruber/LexisNexisTools/issues/31).
-#    - remove_classification = FALSE: sonst gehen Geographic, Subject,
-#      Language usw. verloren.
+#    - remove_classification = FALSE: Den Classification-Block schneiden
+#      wir selbst ab (Schritt 4), unser Muster kennt auch die deutschen
+#      Bezeichnungen.
 #    - convert_date = FALSE: Die automatische Datumsumwandlung scheitert,
 #      sobald deutsche und englische Artikel gemischt sind (im Test fehlte bei
 #      26 von 125 Artikeln das Datum). Datum stattdessen selbst umwandeln
@@ -87,9 +88,13 @@
 #      Schreiben noch nicht geprüft: Artikel ohne erkennbares Datum stehen im
 #      Bericht (auffaelligkeiten.csv), dann ggf. datum_umwandeln() anpassen.
 #
-# 4. Aus dem Classification-Block am Ende jedes Artikels die Felder
-#    "Language:", "Geographic:" und "Subject:" als eigene Spalten auslesen
-#    (Text bis zum Zeilenende, Prozentangaben vorerst mitnehmen).
+# 4. Den Classification-Block am Ende jedes Artikels aus dem Text entfernen
+#    und NICHT auswerten: Nexis erklärt nirgends, wie Language, Geographic,
+#    Subject usw. zustande kommen, damit sind sie für uns unbrauchbar. Im Text
+#    würden die Schlagwörter (z. B. "GENOCIDE (89%)") sonst als Wörter des
+#    Artikels zählen.
+#    Die Sprache folgt aus dem Land im Dateinamen: UK = Englisch ("en"),
+#    DE = Deutsch ("de").
 #
 # 5. Bericht nach collection/coverage. Alle Zählungen stehen in EINER Datei,
 #    uebersicht.csv (eine Zeile je Zahl: bereich, merkmal, UK, DE, gesamt;
@@ -102,21 +107,32 @@
 #    - Artikel je Land (UK / DE) und je Zeitung
 #    - Artikel je Jahr bzw. Monat, getrennt nach Land; dazu vor/nach dem
 #      07.10.2023 (zentral für die Forschungsfrage)
-#    - Artikel je Sprache (Erwartung: nur Deutsch und Englisch)
 #    - Auffälligkeiten: Artikel ohne erkennbares Datum, außerhalb von
 #      2020-01-01 bis 2026-12-31, aus nicht überregionalen Quellen,
 #      Nicht-Artikel wie Börsenberichte ("Market Pulse", "Market Daily")
-#    - Histogramm coverage/datespread.png mit Verteilung nach Datum (x)  +
-#      anteil von UK/DE als teil vom Balken im Histogramm (y)
+#    - Beide Grafiken zählen in ZELLEN statt Kalendermonaten: Zeiträume der
+#      Länge ZELLE_LAENGE (Einstellung, z. B. "1 month" oder "30 days"), vom
+#      07.10.2023 aus gezählt (Zelle +1 = 07.10.–06.11.2023, Zelle -1 =
+#      07.09.–06.10.2023), nur im Korpus-Zeitraum ±1 Jahr. Grund: Später
+#      ziehen wir Stichproben mit gleich vielen Artikeln je Zelle und Zeitung,
+#      die Grafiken zeigen, wie gut die Zellen gefüllt sind.
+#    - Histogramm coverage/datespread.png: Artikel je Zelle (x), Anteil der
+#      Zeitungen als Teil vom Balken (y), UK und DE im selben Balken. Farben
+#      je Zeitung sind Abwandlungen der Länderfarbe (UK blau, DE orange),
+#      siehe zeitung_farben()
+#    - Liniengrafik coverage/suchanfragen_zeit.png: Funde je Suchanfrage und
+#      Zelle, UK und DE untereinander, Farben ebenso aus der Länderfarbe.
+#      Ein Artikel zählt hier bei jeder Suchanfrage, die ihn fand.
 #    Jeder Artikel zählt einmal (Dubletten über Suchanfragen hinweg
 #    zusammengefasst); Ausnahme: Zählung je Datei.
 #
 # 6. Begriffsfindung (Exposé: "R-Skript, um weitere für das Thema relevante
 #    Suchbegriffe zu entdecken") über Kookkurrenz:
-#    - je Sprache (Englisch, Deutsch) die Wörter im Umfeld (±FENSTER Wörter)
-#      der bisherigen Suchbegriffe mit dem restlichen Text vergleichen
-#      (Keyness, Chi²). Wörter, die im Umfeld der Suchbegriffe deutlich
-#      häufiger vorkommen als sonst, sind Kandidaten für neue Suchbegriffe.
+#    - je Sprache (UK-Dateien Englisch, DE-Dateien Deutsch) die Wörter im
+#      Umfeld (±FENSTER Wörter) der bisherigen Suchbegriffe mit dem
+#      restlichen Text vergleichen (Keyness, Chi²). Wörter, die im Umfeld
+#      der Suchbegriffe deutlich häufiger vorkommen als sonst, sind
+#      Kandidaten für neue Suchbegriffe.
 #      Dazu häufige Mehrwortausdrücke aus diesem Umfeld.
 #    - Ausgabe als suchvorschlaege.txt; wir entscheiden von Hand, welche Begriffe
 #      in die Suchbegriffsliste kommen und neu in Nexis gesucht werden
@@ -139,6 +155,17 @@ AUSGABE_ORDNER     <- "collection/coverage"
 
 STICHTAG <- as.Date("2023-10-07")        # 7. Oktober 2023
 UNTERSUCHUNGSZEITRAUM <- as.Date(c("2020-01-01", "2026-12-31"))  # Exposé
+
+# Zeitraum des Korpus: 1 Jahr vor bis 1 Jahr nach dem Stichtag (wie corpus.R)
+KORPUS_VON <- seq(STICHTAG, by = "-2 year", length.out = 2)[2]       # 2022-10-07
+KORPUS_BIS <- seq(STICHTAG, by = "2 year",  length.out = 2)[2] - 1   # 2024-10-06
+
+# Zellen für die späteren Stichproben (gleich viele Artikel je Zelle und
+# Zeitung): Zeiträume dieser Länge, vom Stichtag aus nach vorn und hinten
+# gezählt. Zelle +1 beginnt am 07.10.2023, Zelle -1 endet am 06.10.2023.
+# Erlaubt ist alles, was seq() versteht, z. B. "1 month", "2 months",
+# "30 days", "2 weeks". Die Grafiken zählen in diesen Zellen.
+ZELLE_LAENGE <- "1 month"
 
 # Überschriften, die auf Nicht-Artikel hinweisen (regulärer Ausdruck,
 # Groß-/Kleinschreibung egal). Bei Bedarf ergänzen.
@@ -232,7 +259,7 @@ deckblatt_lesen <- function(datei) {
     warning("Kein 'Search Terms:' im Deckblatt von ", basename(datei), call. = FALSE)
     return(NA_character_)
   }
-  str_squish(str_remove(zeile, "^[^:]+:"))
+  suchanfrage_vereinheitlichen(str_remove(zeile, "^[^:]+:"))
 }
 
 # Schritt 3: Datum selbst umwandeln.
@@ -263,26 +290,17 @@ datum_umwandeln <- function(x) {
   ergebnis
 }
 
-# Schritt 4: Classification-Block (ab der Zeile "Classification" bis zum Ende).
+# Schritt 4: Classification-Block (ab der Zeile "Classification" bis zum
+# Ende) aus dem Text entfernen. Der Inhalt wird nicht ausgewertet.
 CLASSIFICATION_MUSTER <- "(?s)\\n\\s*(Classification|Klassifikation|Klassifizierung)\\s*\\n.*$"
 
-classification_feld <- function(text, feld) {
-  block <- str_extract(text, CLASSIFICATION_MUSTER)
-  str_squish(str_match(block, paste0("(?m)^\\s*(", feld, "):\\s*(.*)$"))[, 3])
-}
-
-# Schritt 5 in corpus.R / Schritt 6 hier: Block aus dem Text entfernen.
-# Erst aufrufen, NACHDEM die Felder ausgelesen sind.
 classification_entfernen <- function(text) {
   str_trim(str_remove(text, CLASSIFICATION_MUSTER))
 }
 
-# "ENGLISH" -> "en", "GERMAN"/"DEUTSCH" -> "de", sonst Originalwert klein.
-sprache_vereinheitlichen <- function(x) {
-  x <- str_to_lower(str_squish(x))
-  case_when(str_detect(x, "^(english|englisch)") ~ "en",
-            str_detect(x, "^(german|deutsch)") ~ "de",
-            TRUE ~ x)
+# Sprache aus dem Land (Dateiname): UK -> "en", DE -> "de".
+sprache_aus_land <- function(land) {
+  unname(c(UK = "en", DE = "de")[land])
 }
 
 # Schritte 2–4 zusammen: eine Zeile pro Artikel und Datei.
@@ -330,19 +348,20 @@ rohdaten_einlesen <- function(ordner) {
       autor        = str_squish(str_remove(Author, "^(By|Von) ")),
       rubrik       = str_squish(Section),
       wortzahl     = as.integer(str_remove_all(str_extract(Length, "\\d[\\d.,]*"), "[.,]")),
-      text         = Article
+      text         = classification_entfernen(Article)   # Schritt 4
     ) %>%
-    left_join(dateiinfo, by = "quelldatei")
-
-  # Schritt 4
-  artikel %>%
-    mutate(
-      sprache_roh = classification_feld(text, "Language|Sprache"),
-      sprache     = sprache_vereinheitlichen(sprache_roh),
-      geographic  = classification_feld(text, "Geographic|Geografisch|Geographisch"),
-      subject     = classification_feld(text, "Subject|Thema|Themen")
-    ) %>%
+    left_join(dateiinfo, by = "quelldatei") %>%
+    mutate(sprache = sprache_aus_land(land)) %>%
     relocate(text, .after = last_col())
+}
+
+# Groß-/Kleinschreibung spielt bei Suchanfragen keine Rolle. Deshalb werden
+# Suchanfragen aus Deckblatt und suchbegriffe.txt gleich beim Einlesen klein
+# geschrieben und Leerzeichen vereinheitlicht:
+# Gaza OR "West Bank" und gaza or "west bank" sind dieselbe Anfrage.
+# Alle Zählungen, Vergleiche, Grafiken und der Korpus sehen nur diese Form.
+suchanfrage_vereinheitlichen <- function(x) {
+  str_to_lower(str_squish(x))
 }
 
 suchanfragen_lesen <- function(datei) {
@@ -354,7 +373,7 @@ suchanfragen_lesen <- function(datei) {
   verbindung <- file(datei, encoding = "UTF-8-BOM")
   on.exit(close(verbindung))
   zeilen <- str_squish(readLines(verbindung, warn = FALSE))
-  zeilen[zeilen != "" & !str_starts(zeilen, "#")]
+  unique(suchanfrage_vereinheitlichen(zeilen[zeilen != "" & !str_starts(zeilen, "#")]))
 }
 
 # CSV-Format für deutsches Excel: Semikolon als Trennzeichen, Komma als
@@ -399,6 +418,92 @@ zeitung_zuordnen <- function(quelle, zeitungen) {
   zeitungen$zeitung[erste]
 }
 
+# Farben für die Grafiken. Jede Zeitung bzw. Suchanfrage bekommt eine
+# Abwandlung der Farbe ihres Landes (UK blau, DE orange). Wird bei jedem Lauf
+# neu berechnet, Neues bekommt also automatisch eine Farbe.
+LAENDER_FARBEN <- c(UK = "#257de0", DE = "#f47230")
+ANDERE_FARBE   <- "#9c9c9c"   # Quellen außerhalb des Samples
+
+# n Abwandlungen einer Farbe im HCL-Farbraum: Helligkeit ±25 und Farbton ±10
+# Grad um die Ausgangsfarbe, Buntheit bleibt. Helle und dunkle Töne wechseln
+# sich in der Reihenfolge ab, damit Nachbarn (Teile eines Balkens, Einträge
+# der Legende) gut zu unterscheiden sind. max_helligkeit: für dünne Linien
+# niedriger setzen, sonst sind die hellsten Töne auf Weiß kaum zu sehen.
+farbtoene <- function(basis, n, max_helligkeit = 85) {
+  if (n <= 1) return(rep(basis, n))
+  luv <- grDevices::convertColor(t(grDevices::col2rgb(basis)) / 255,
+                                 from = "sRGB", to = "Luv")
+  helligkeit <- luv[1]
+  buntheit   <- sqrt(luv[2]^2 + luv[3]^2)
+  farbton    <- (atan2(luv[3], luv[2]) * 180 / pi) %% 360
+  stufen <- seq(max(helligkeit - 25, 25), min(helligkeit + 25, max_helligkeit),
+                length.out = n)
+  # abwechselnd aus der dunklen und der hellen Hälfte: 1, k+1, 2, k+2, ...
+  k <- ceiling(n / 2)
+  abwechselnd <- as.vector(rbind(seq_len(k), k + seq_len(k)))
+  abwechselnd <- abwechselnd[abwechselnd <= n]
+  grDevices::hcl(h = farbton + seq(-10, 10, length.out = n),
+                 c = buntheit, l = stufen[abwechselnd], fixup = TRUE)
+}
+
+# Zellen um den Stichtag (siehe ZELLE_LAENGE): eine Zeile je Zelle mit
+# Nummer (-k ... -1, +1 ... +m, keine 0), Beginn und Ende. Geht der Zeitraum
+# nicht glatt auf, ist die äußerste Zelle kürzer (vollstaendig = FALSE).
+zellen_bilden <- function(von = KORPUS_VON, bis = KORPUS_BIS,
+                          laenge = ZELLE_LAENGE, stichtag = STICHTAG) {
+  naechste <- function(d, richtung = "") seq(d, by = paste0(richtung, laenge), length.out = 2)[2]
+  # ab dem Stichtag nach vorn
+  beginn_nach <- seq(stichtag, bis, by = laenge)
+  ende_nach   <- c(beginn_nach[-1], naechste(tail(beginn_nach, 1))) - 1
+  # vor dem Stichtag nach hinten (Grenzen absteigend)
+  grenzen  <- seq(stichtag, von, by = paste0("-", laenge))
+  ende_vor   <- grenzen - 1
+  beginn_vor <- c(grenzen[-1], naechste(tail(grenzen, 1), "-"))
+  if (tail(grenzen, 1) == von) {            # Zeitraum geht glatt auf
+    ende_vor <- head(ende_vor, -1); beginn_vor <- head(beginn_vor, -1)
+  }
+  tibble(zelle  = c(-seq_along(beginn_vor), seq_along(beginn_nach)),
+         beginn = c(beginn_vor, beginn_nach),
+         ende   = c(ende_vor, ende_nach)) %>%
+    mutate(vollstaendig = beginn >= von & ende <= bis,
+           beginn = pmax(beginn, von), ende = pmin(ende, bis)) %>%
+    arrange(zelle)
+}
+
+# Zellennummer für jedes Datum (NA außerhalb des Zeitraums).
+zelle_zuordnen <- function(datum, zellen) {
+  i <- findInterval(as.numeric(datum), as.numeric(zellen$beginn))
+  i[i == 0] <- NA
+  ifelse(!is.na(i) & datum <= zellen$ende[i], zellen$zelle[i], NA_integer_)
+}
+
+# Achsenbeschriftung: nur die Nummer ("+1", "-1"); "*" = verkürzte Zelle
+# am Rand. Die Einheit steht im Achsentitel (zellen_einheit()).
+zellen_beschriftung <- function(zellen) {
+  paste0(if_else(zellen$zelle > 0, "+", "-"), abs(zellen$zelle),
+         if_else(zellen$vollstaendig, "", "*"))
+}
+
+# Einheit einer Zelle auf Deutsch, aus ZELLE_LAENGE: "1 month" -> "Monate",
+# "2 months" -> "Zellen à 2 Monate", "30 days" -> "Zellen à 30 Tage".
+zellen_einheit <- function(laenge = ZELLE_LAENGE) {
+  teile <- str_match(str_to_lower(str_squish(laenge)), "^(\\d*) ?([a-z]+?)s?$")
+  anzahl  <- if (is.na(teile[1]) || teile[2] == "") 1 else as.integer(teile[2])
+  einheit <- c(day = "Tage", week = "Wochen", month = "Monate",
+               quarter = "Quartale", year = "Jahre")[teile[3]]
+  if (is.na(einheit)) return(paste("Zellen à", laenge))
+  if (anzahl == 1) einheit else paste("Zellen à", anzahl, einheit)
+}
+
+# Benannter Vektor Zeitung -> Farbe, dazu "andere Quelle" in Grau.
+zeitung_farben <- function(zeitungen) {
+  farben <- unlist(lapply(names(LAENDER_FARBEN), function(land) {
+    namen <- zeitungen$zeitung[zeitungen$land == land]
+    setNames(farbtoene(LAENDER_FARBEN[[land]], length(namen)), namen)
+  }))
+  c(farben, "andere Quelle" = ANDERE_FARBE)
+}
+
 # Nicht-Artikel: Überschrift passt auf NICHT_ARTIKEL_MUSTER oder der Text ist
 # im Wesentlichen eine Tabelle (mind. 20 Zeilen, über die Hälfte davon mit
 # höchstens 3 Wörtern – so sehen die Börsenberichte aus).
@@ -412,7 +517,7 @@ ist_tabelle <- function(text) {
 
 ist_nicht_artikel <- function(ueberschrift, text, muster = NICHT_ARTIKEL_MUSTER) {
   str_detect(coalesce(ueberschrift, ""), regex(muster, ignore_case = TRUE)) |
-    ist_tabelle(classification_entfernen(text))
+    ist_tabelle(text)
 }
 
 # Gleicher Artikel = gleiche Zeitung + Datum + Überschrift.
@@ -517,7 +622,7 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
       nicht_artikel = ist_nicht_artikel(ueberschrift, text)
     )
 
-  # Jeder Artikel nur einmal (für Zählungen nach Land, Zeitung, Zeit, Sprache)
+  # Jeder Artikel nur einmal (für Zählungen nach Land, Zeitung, Zeit)
   ohne_dubletten <- artikel %>%
     group_by(schluessel) %>%
     mutate(n_anfragen = n_distinct(suchanfrage),
@@ -554,9 +659,6 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
     factor(if_else(datum < STICHTAG, "vor 7.10.2023", "ab 7.10.2023"),
            levels = c("vor 7.10.2023", "ab 7.10.2023"))
   }
-  # Zeitraum ±1 Jahr um den Stichtag (= Zeitraum von corpus.R)
-  korpus_von <- seq(STICHTAG, by = "-1 year", length.out = 2)[2]
-  korpus_bis <- seq(STICHTAG, by = "1 year", length.out = 2)[2] - 1
 
   # Auffälligkeiten: eine Zeile pro Artikel und Grund (-> auffaelligkeiten.csv)
   auffaellig <- bind_rows(
@@ -567,9 +669,7 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
     artikel %>% filter(!is.na(land_laut_liste), land != land_laut_liste) %>%
       distinct(schluessel, quelldatei, .keep_all = TRUE) %>%
       mutate(grund = "Land im Dateinamen passt nicht zu zeitungen.csv"),
-    ohne_dubletten %>% filter(nicht_artikel) %>% mutate(grund = "Nicht-Artikel (Börsenbericht/Tabelle)"),
-    ohne_dubletten %>% filter(is.na(sprache) | !sprache %in% c("de", "en")) %>%
-      mutate(grund = "Sprache nicht Deutsch/Englisch")
+    ohne_dubletten %>% filter(nicht_artikel) %>% mutate(grund = "Nicht-Artikel (Börsenbericht/Tabelle)")
   ) %>%
     select(grund, land, quelle, datum_roh, ueberschrift, quelldatei) %>%
     arrange(grund, land, quelle)
@@ -589,7 +689,7 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
     zaehlen(artikel, "Gesamt", "Artikel inkl. Mehrfachfunde"),
     zaehlen(ohne_dubletten, "Gesamt", "Artikel ohne Dubletten"),
     zaehlen(mit_datum, "Vor/nach 7.10.2023 (alle)", vor_nach(datum)),
-    zaehlen(mit_datum %>% filter(datum >= korpus_von, datum <= korpus_bis),
+    zaehlen(mit_datum %>% filter(datum >= KORPUS_VON, datum <= KORPUS_BIS),
             "Vor/nach 7.10.2023 (±1 Jahr wie Korpus)", vor_nach(datum)),
     zaehlen(artikel %>% distinct(schluessel, suchanfrage, .keep_all = TRUE),
             "Suchanfrage", suchanfrage, nach_anzahl = TRUE),
@@ -607,35 +707,101 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
             nach_anzahl = TRUE),
     zaehlen(mit_datum, "Jahr", format(datum, "%Y")),
     zaehlen(mit_datum, "Monat", format(datum, "%Y-%m")),
-    zaehlen(ohne_dubletten, "Sprache", coalesce(sprache, "unbekannt"), nach_anzahl = TRUE),
     zaehlen(auffaellig, "Auffälligkeit", grund, nach_anzahl = TRUE),
     zaehlen(artikel, "Datei", quelldatei)
   )
   bericht_speichern(uebersicht, "uebersicht.csv")
   bericht_speichern(auffaellig, "auffaelligkeiten.csv")
 
-  # --- 5b. Histogramm: Artikel je Monat, Anteil UK/DE im Balken
-  if (nrow(mit_datum) > 0) {
-    grafik <- mit_datum %>%
-      mutate(monat = as.Date(format(datum, "%Y-%m-01"))) %>%
-      ggplot(aes(monat, fill = land)) +
-      geom_bar(width = 25, colour = "white", linewidth = 0.4) +
-      geom_vline(xintercept = STICHTAG, linetype = "dashed", colour = "#666666") +
-      annotate("text", x = STICHTAG, y = Inf, label = " 7. Okt. 2023",
-               hjust = 0, vjust = 1.5, colour = "#666666", size = 3.5) +
-      scale_fill_manual(values = c(UK = "#257de0", DE = "#f47230"),
-                        na.value = "#9c9c9c") +
-      scale_x_date(date_labels = "%Y", date_breaks = "1 year") +
-      expand_limits(x = UNTERSUCHUNGSZEITRAUM) +   # Lücken im Zeitraum sichtbar
-      labs(x = NULL, y = "Artikel je Monat", fill = "Land",
-           title = "Verteilung der Artikel über die Zeit",
-           subtitle = "jeder Artikel einmal gezählt, auch wenn mehrere Suchanfragen ihn fanden") +
-      theme_minimal(base_size = 12) +
+  # --- 5b./5c. Grafiken in Zellen um den Stichtag (siehe ZELLE_LAENGE)
+  # Nur der Korpus-Zeitraum (KORPUS_VON bis KORPUS_BIS), denn nur dort wird
+  # später gezogen.
+  # Die Zählung nach Kalendermonaten über 2020–2026 steht in uebersicht.csv.
+  zellen <- zellen_bilden()
+  # Bei vielen Zellen nur jede k-te beschriften (±1 immer), damit nichts überlappt
+  jede_kte <- ceiling(nrow(zellen) / 24)
+  zeitraum_text <- paste0("Korpus-Zeitraum ", format(KORPUS_VON, "%d.%m.%Y"), "–",
+                          format(KORPUS_BIS, "%d.%m.%Y"))
+  # skalen = NULL: UK und DE in einem Feld; sonst je Land ein Feld untereinander
+  zellen_achse <- function(skalen = NULL) {
+    list(
+      geom_vline(xintercept = sum(zellen$zelle < 0) + 0.5,
+                 linetype = "dashed", colour = "#666666"),
+      scale_x_discrete(labels = function(b) setNames(zellen_beschriftung(zellen), zellen$zelle)[b],
+                       breaks = as.character(zellen$zelle[(abs(zellen$zelle) - 1) %% jede_kte == 0]),
+                       drop = FALSE),
+      if (!is.null(skalen)) facet_wrap(~ land, ncol = 1, scales = skalen, drop = FALSE),
+      theme_minimal(base_size = 12),
       theme(panel.grid.minor = element_blank(),
             panel.grid.major.x = element_blank(),
-            legend.position = "top", legend.justification = "left")
+            axis.text.x = element_text(size = 9),
+            strip.text = element_text(face = "bold", hjust = 0),
+            legend.position = "right")
+    )
+  }
+  zellen_text <- paste0(
+    zellen_einheit(), " ab dem ", format(STICHTAG, "%d.%m.%Y"), " (gestrichelt)",
+    if (!all(zellen$vollstaendig)) "; * = verkürzte Zelle am Rand des Zeitraums" else "")
+  in_zellen <- function(daten) {
+    daten %>%
+      mutate(zelle = zelle_zuordnen(datum, zellen)) %>%
+      filter(!is.na(zelle), land %in% names(LAENDER_FARBEN)) %>%
+      mutate(zelle = factor(zelle, levels = zellen$zelle),
+             land  = factor(land, levels = names(LAENDER_FARBEN)))
+  }
+
+  # 5b. Histogramm: Artikel je Zelle, Anteil der Zeitungen im Balken
+  # (UK-Zeitungen in Blautönen, DE-Zeitungen in Orangetönen, siehe
+  # zeitung_farben()). UK und DE im selben Balken, die Farben trennen sie.
+  balken <- in_zellen(mit_datum)
+  if (nrow(balken) > 0) {
+    farben <- zeitung_farben(zeitungen)
+    grafik <- balken %>%
+      mutate(zeitung = factor(coalesce(zeitung, "andere Quelle"), levels = names(farben))) %>%
+      ggplot(aes(zelle, fill = zeitung)) +
+      geom_bar(width = 0.85, colour = "white", linewidth = 0.3) +
+      scale_fill_manual(values = farben, drop = TRUE) +
+      zellen_achse() +
+      labs(x = zellen_text, y = "Artikel je Zelle", fill = "Zeitung",
+           title = paste0("Artikel je Zelle und Zeitung (", zeitraum_text, ")"),
+           subtitle = paste("Jeder Artikel einmal gezählt, auch wenn mehrere",
+                            "Suchanfragen ihn fanden; grau = Quelle nicht im Sample"))
     ggsave(file.path(AUSGABE_ORDNER, "datespread.png"), grafik,
-           width = 10, height = 5, dpi = 150, bg = "white")
+           width = 12, height = 5.5, dpi = 150, bg = "white")
+  }
+
+  # 5c. Liniengrafik: Funde je Suchanfrage und Zelle, UK und DE getrennt.
+  # Ein Artikel zählt bei JEDER Suchanfrage, die ihn fand. Deshalb Linien
+  # statt gestapelter Balken: Die Werte addieren sich nicht zur Artikelzahl.
+  funde <- artikel %>%
+    filter(!is.na(datum)) %>%
+    distinct(schluessel, suchanfrage, .keep_all = TRUE) %>%
+    mutate(suchanfrage = coalesce(suchanfrage, "(kein Deckblatt)"),
+           linie = paste0(land, ": ", suchanfrage)) %>%
+    in_zellen()
+  if (nrow(funde) > 0) {
+    # Reihenfolge je Land wie in suchbegriffe.txt, Unbekanntes alphabetisch dahinter
+    farben <- unlist(lapply(names(LAENDER_FARBEN), function(l) {
+      vorhanden <- unique(funde$suchanfrage[funde$land == l])
+      a <- c(intersect(anfragen, vorhanden), sort(setdiff(vorhanden, anfragen)))
+      setNames(farbtoene(LAENDER_FARBEN[[l]], length(a), max_helligkeit = 72),
+               if (length(a)) paste0(l, ": ", a) else character(0))
+    }))
+    # Zellen ohne Fund als 0, damit die Linie dort auf null fällt
+    verlauf <- funde %>%
+      mutate(linie = factor(linie, levels = names(farben))) %>%
+      count(land, linie, zelle, .drop = FALSE) %>%
+      filter(str_starts(as.character(linie), paste0(land, ":")))   # nur Linien des eigenen Landes
+    grafik <- ggplot(verlauf, aes(zelle, n, colour = linie, group = linie)) +
+      geom_line(linewidth = 0.7) +
+      scale_colour_manual(values = farben, breaks = names(farben)) +
+      zellen_achse(skalen = "free_y") +
+      labs(x = zellen_text, y = "Funde je Zelle", colour = "Suchanfrage",
+           title = paste0("Funde je Suchanfrage und Zelle (", zeitraum_text, ")"),
+           subtitle = paste("Ein Artikel zählt bei jeder Suchanfrage, die ihn fand.",
+                            "Die y-Achse hat je Land eine eigene Skala."))
+    ggsave(file.path(AUSGABE_ORDNER, "suchanfragen_zeit.png"), grafik,
+           width = 12, height = 7, dpi = 150, bg = "white")
   }
 
   # --- 6. Begriffsfindung über Kookkurrenz
@@ -657,8 +823,8 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
   }
   sprachen <- c(en = "Englisch", de = "Deutsch")
   for (kuerzel in names(sprachen)) {
-    texte <- classification_entfernen(
-      ohne_dubletten$text[ohne_dubletten$sprache %in% kuerzel & !ohne_dubletten$nicht_artikel])
+    texte <- ohne_dubletten$text[ohne_dubletten$sprache %in% kuerzel &
+                                   !ohne_dubletten$nicht_artikel]
     vorschlag_text <- c(vorschlag_text, "",
                         paste0("== ", sprachen[kuerzel], " (", length(texte), " Artikel) =="))
     if (length(texte) == 0 || length(muster) == 0) {
@@ -676,7 +842,7 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
   # --- Kurzbericht in der Konsole (Auszug aus uebersicht.csv)
   cat("\n================ ABDECKUNGSBERICHT ================\n")
   for (b in c("Gesamt", "Vor/nach 7.10.2023 (alle)", "Vor/nach 7.10.2023 (±1 Jahr wie Korpus)",
-              "Suchanfrage", "Überschneidung", "Sprache", "Auffälligkeit")) {
+              "Suchanfrage", "Überschneidung", "Auffälligkeit")) {
     cat("\n", b, ":\n", sep = "")
     teil <- uebersicht[uebersicht$bereich == b, -1]
     if (nrow(teil) == 0) cat("  (keine Artikel)\n")
@@ -687,5 +853,6 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
         paste(sample_ohne_artikel, collapse = ", "), "\n")
   }
   cat("\nVollständig in", file.path(AUSGABE_ORDNER, "uebersicht.csv"),
-      "\nDazu auffaelligkeiten.csv, datespread.png und suchvorschlaege.txt\n")
+      "\nDazu auffaelligkeiten.csv, datespread.png, suchanfragen_zeit.png",
+      "und suchvorschlaege.txt\n")
 }

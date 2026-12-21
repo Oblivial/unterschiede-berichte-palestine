@@ -32,17 +32,15 @@
 # ------
 # Schritte 1–4 wie in coverage.R (Suchanfrage aus Deckblatt, Land aus
 # Dateiname, lnt_read mit denselben Argumenten, Datum selbst umwandeln,
-# Classification-Felder auslesen). Der Code steht in coverage.R und wird
-# hier aufgerufen (rohdaten_einlesen()).
+# Classification-Block aus dem Text entfernen, ohne ihn auszuwerten; Sprache
+# aus dem Land: UK = Englisch, DE = Deutsch). Der Code steht in coverage.R
+# und wird hier aufgerufen (rohdaten_einlesen()).
 #
-# 5. Classification-Block aus dem Artikeltext entfernen, NACHDEM die Felder
-#    ausgelesen sind (sonst zählen Schlagwörter wie "GENOCIDE (89%)" später
-#    als Wörter im Artikel).
+# 5. (entfällt: Classification-Block ist schon beim Einlesen entfernt)
 #
 # 6. Filtern (Begründung jeweils im Code):
 #    - Artikel ohne Datum: nicht stillschweigend löschen, Anzahl ausgeben
 #    - Zeitraum 1 Jahr vor bis 1 Jahr nach dem 7. Oktober 2023
-#    - nur Deutsch und Englisch
 #    - nur Zeitungen aus unserem Sample (überregional, UK und DE)
 #    - Nicht-Artikel entfernen, z. B. Börsenberichte ("Market Pulse",
 #      "Market Daily") und andere reine Tabellen
@@ -64,7 +62,7 @@
 #    - land        "UK" / "DE" (aus dem Dateinamen)
 #    - zeitung     Name aus zeitungen.csv; quelle = Quellenname laut Nexis
 #    - datum, ueberschrift, autor, rubrik, wortzahl (laut Nexis)
-#    - sprache ("en"/"de"), geographic, subject  (aus dem Classification-Block)
+#    - sprache     "en"/"de" (aus dem Land: UK = en, DE = de)
 #    - suchanfragen  alle Suchanfragen, die den Artikel gefunden haben,
 #                    getrennt durch " | "
 #    - ab_7_okt    TRUE/FALSE (datum >= 2023-10-07, Stichtag zählt mit)
@@ -151,16 +149,9 @@ notieren("Artikel nach Schritt:")
 anzahl_notieren("eingelesen (Artikel x Datei, mit Mehrfachfunden)", artikel)
 
 
-# --- 5. CLASSIFICATION-BLOCK ENTFERNEN ---------------------------------------
-# Die Felder sprache, geographic, subject sind in rohdaten_einlesen() schon
-# ausgelesen, jetzt darf der Block aus dem Text.
-
-artikel <- artikel %>%
-  mutate(text    = cov$classification_entfernen(text),
-         zeitung = cov$zeitung_zuordnen(quelle, zeitungen))
-
-
 # --- 6. FILTERN --------------------------------------------------------------
+
+artikel <- artikel %>% mutate(zeitung = cov$zeitung_zuordnen(quelle, zeitungen))
 
 # Ohne Datum kann ein Artikel weder dem Zeitraum noch vor/nach dem 7. Oktober
 # zugeordnet werden. Nicht still löschen: Anzahl und Beispiele ins Protokoll.
@@ -180,12 +171,6 @@ anzahl_notieren("mit erkennbarem Datum", artikel)
 # des Vergleichs gleich lang sind.
 artikel <- artikel %>% filter(datum >= ZEITRAUM_VON, datum <= ZEITRAUM_BIS)
 anzahl_notieren("im Zeitraum", artikel)
-
-# Sprache: Wir vergleichen deutsche und englische Berichterstattung; andere
-# Sprachen (z. B. Übersetzungen, fremdsprachige Beilagen) passen nicht zum
-# Wörterbuch.
-artikel <- artikel %>% filter(sprache %in% c("de", "en"))
-anzahl_notieren("Sprache Deutsch oder Englisch", artikel)
 
 # Sample: nur überregionale Zeitungen aus collection/zeitungen.csv; regionale
 # Blätter, Nachrichtenagenturen, Blogs usw. gehören nicht zur Fragestellung.
@@ -291,7 +276,7 @@ korpus <- artikel %>%
     id = make.unique(paste(id_teil(zeitung, 25), format(datum),
                            id_teil(ueberschrift, 40), sep = "_"), sep = "_"),
     land, zeitung, quelle, datum, ueberschrift, autor, rubrik, wortzahl,
-    sprache, geographic, subject, suchanfragen,
+    sprache, suchanfragen,
     ab_7_okt = datum >= STICHTAG,
     text, quelldatei
   )

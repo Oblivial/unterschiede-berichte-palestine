@@ -1,0 +1,64 @@
+﻿"bereich";"merkmal";"UK";"DE";"gesamt"
+"Gesamt";"Dateien";4;1;5
+"Gesamt";"Artikel inkl. Mehrfachfunde";2000;500;2500
+"Gesamt";"Artikel ohne Dubletten";1943;494;2437
+"Vor/nach 7.10.2023 (alle)";"vor 7.10.2023";61;102;163
+"Vor/nach 7.10.2023 (alle)";"ab 7.10.2023";1882;392;2274
+"Vor/nach 7.10.2023 (±1 Jahr wie Korpus)";"vor 7.10.2023";61;102;163
+"Vor/nach 7.10.2023 (±1 Jahr wie Korpus)";"ab 7.10.2023";1882;392;2274
+"Suchanfrage";"israel";1943;494;2437
+"Suchanfrage";" (keine Datei)";0;0;0
+"Suchanfrage (nur hier gefunden)";"israel";1943;494;2437
+"Überschneidung";"von 1 Suchanfrage(n) gefunden";1943;494;2437
+"Zeitung (Sample)";"The Guardian";1346;0;1346
+"Zeitung (Sample)";"The Daily Telegraph";496;0;496
+"Zeitung (Sample)";"Die Welt";0;349;349
+"Zeitung (Sample)";"taz";0;145;145
+"Zeitung (Sample)";"The Sunday Times";101;0;101
+"Jahr";"2021";6;14;20
+"Jahr";"2022";29;75;104
+"Jahr";"2023";1334;155;1489
+"Jahr";"2024";574;0;574
+"Jahr";"2025";0;250;250
+"Monat";"2021-10";3;7;10
+"Monat";"2021-11";0;6;6
+"Monat";"2021-12";3;1;4
+"Monat";"2022-01";1;2;3
+"Monat";"2022-02";2;6;8
+"Monat";"2022-03";1;3;4
+"Monat";"2022-04";4;11;15
+"Monat";"2022-05";9;17;26
+"Monat";"2022-06";0;3;3
+"Monat";"2022-07";2;8;10
+"Monat";"2022-08";1;10;11
+"Monat";"2022-09";1;5;6
+"Monat";"2022-10";3;3;6
+"Monat";"2022-11";2;4;6
+"Monat";"2022-12";3;3;6
+"Monat";"2023-01";3;7;10
+"Monat";"2023-02";0;4;4
+"Monat";"2023-03";2;0;2
+"Monat";"2023-04";7;0;7
+"Monat";"2023-05";2;0;2
+"Monat";"2023-06";6;0;6
+"Monat";"2023-07";3;1;4
+"Monat";"2023-08";1;0;1
+"Monat";"2023-09";1;1;2
+"Monat";"2023-10";392;141;533
+"Monat";"2023-11";552;1;553
+"Monat";"2023-12";365;0;365
+"Monat";"2024-01";362;0;362
+"Monat";"2024-02";212;0;212
+"Monat";"2025-01";0;1;1
+"Monat";"2025-02";0;10;10
+"Monat";"2025-03";0;17;17
+"Monat";"2025-04";0;18;18
+"Monat";"2025-05";0;74;74
+"Monat";"2025-06";0;73;73
+"Monat";"2025-07";0;57;57
+"Auffälligkeit";"Nicht-Artikel (Börsenbericht/Tabelle)";0;2;2
+"Datei";"DE_Israel.DOCX";0;500;500
+"Datei";"UK_israel_0001-0500.docx";500;0;500
+"Datei";"UK_israel_0501-1000.docx";500;0;500
+"Datei";"UK_israel_1001-1500.docx";500;0;500
+"Datei";"UK_israel_1501-2000.docx";500;0;500

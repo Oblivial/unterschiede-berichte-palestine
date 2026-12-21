@@ -2,6 +2,10 @@
 # genau so geschrieben wie im Nexis-Suchfeld (und damit wie im Deckblatt
 # der Exportdatei unter "Search Terms:").
 # Zeilen mit # am Anfang und leere Zeilen werden ignoriert.
+# Groß-/Kleinschreibung ist egal ("Gaza" = "gaza"), die Skripte schreiben
+# alles klein.
 #
 # coverage.R vergleicht diese Liste mit den Deckblättern der Exporte:
 # Begriffe ohne Exportdatei sind noch nicht gesucht/heruntergeladen.
+
+Israel
