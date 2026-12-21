@@ -32,8 +32,9 @@
 #   .gitignore geschützt. Die Volltexte sind urheberrechtlich geschützt und
 #   dürfen NICHT ins öffentliche Repo. Unterordner werden mitgelesen.
 # - SUCHBEGRIFFE_DATEI: Liste der Suchbegriffe, die wir in Nexis verwenden
-#   (collection/suchbegriffe.txt, ein Begriff pro Zeile). Darf ins Repo,
-#   Suchbegriffe sind nicht geschützt.
+#   (collection/suchbegriffe.txt, eine vollständige Nexis-Suchanfrage pro
+#   Zeile, im Code "Suchanfrage"). Darf ins Repo, Suchbegriffe sind nicht
+#   geschützt.
 # - ZEITUNGEN_DATEI: unser Sample (collection/zeitungen.csv). Je Zeile eine
 #   überregionale Zeitung mit Land und einem regulären Ausdruck ("muster"),
 #   der auf die Quellennamen in Nexis passt (Groß-/Kleinschreibung egal).
@@ -50,7 +51,7 @@
 #   PDF und RTF kann LexisNexisTools bei Nexis Uni nicht lesen (getestet).
 # - Eine Datei gehört zu genau einer Suche. Nexis exportiert nur ~100 Artikel
 #   pro Datei, eine Suche darf also auf mehrere Dateien verteilt sein.
-# - Der Suchbegriff wird aus dem Deckblatt der Datei gelesen
+# - Die Suchanfrage wird aus dem Deckblatt der Datei gelesen
 #   ("Search Terms: ..."): Das Deckblatt weiß, was wirklich gesucht wurde.
 #   LexisNexisTools verwirft das Deckblatt, deshalb lesen wir diese Zeile
 #   selbst aus (Schritt 2).
@@ -63,7 +64,7 @@
 # 1. Pakete laden (renv): LexisNexisTools, dplyr, stringr, ggplot2,
 #    quanteda und quanteda.textstats für Schritt 6.
 #
-# 2. Je DOCX-Datei den Suchbegriff aus dem Deckblatt und das Land aus dem
+# 2. Je DOCX-Datei die Suchanfrage aus dem Deckblatt und das Land aus dem
 #    Dateinamen lesen.
 #
 # 3. Alle DOCX-Dateien mit LexisNexisTools einlesen:
@@ -95,8 +96,8 @@
 #    in Excel nach "bereich" filtern). Daneben nur auffaelligkeiten.csv
 #    (die einzelnen auffälligen Artikel zum Nachprüfen) und die Grafik.
 #    Inhalt der Übersicht:
-#    - Artikel gesamt und je Datei/Suchbegriff
-#    - Überschneidung: wie viele Artikel von mehreren Suchbegriffen gefunden
+#    - Artikel gesamt und je Datei/Suchanfrage
+#    - Überschneidung: wie viele Artikel von mehreren Suchanfragen gefunden
 #      wurden (gleicher Artikel = gleiche Zeitung + Datum + Überschrift)
 #    - Artikel je Land (UK / DE) und je Zeitung
 #    - Artikel je Jahr bzw. Monat, getrennt nach Land; dazu vor/nach dem
@@ -107,7 +108,7 @@
 #      Nicht-Artikel wie Börsenberichte ("Market Pulse", "Market Daily")
 #    - Histogramm coverage/datespread.png mit Verteilung nach Datum (x)  +
 #      anteil von UK/DE als teil vom Balken im Histogramm (y)
-#    Jeder Artikel zählt einmal (Dubletten über Suchbegriffe hinweg
+#    Jeder Artikel zählt einmal (Dubletten über Suchanfragen hinweg
 #    zusammengefasst); Ausnahme: Zählung je Datei.
 #
 # 6. Begriffsfindung (Exposé: "R-Skript, um weitere für das Thema relevante
@@ -146,7 +147,7 @@ NICHT_ARTIKEL_MUSTER <- "market pulse|market daily|top movers|end of day \\(eod\
 # Begriffsfindung (Schritt 6)
 FENSTER        <- 10   # Wörter links und rechts der Suchbegriffe
 MIN_HAEUFIGKEIT <- 5   # Wörter/Ausdrücke, die seltener vorkommen, ignorieren
-ANZAHL_VORSCHLAEGE <- 50
+MAX_VORSCHLAEGE <- 50
 
 
 # --- 0. PROJEKTORDNER UND RENV -----------------------------------------------
@@ -219,7 +220,7 @@ land_aus_dateiname <- function(dateiname) {
   land
 }
 
-# Schritt 2b: Suchbegriff aus dem Deckblatt ("Search Terms: ...").
+# Schritt 2b: Suchanfrage aus dem Deckblatt ("Search Terms: ...").
 # Liest den Text der DOCX direkt (eine DOCX ist ein ZIP mit word/document.xml).
 deckblatt_lesen <- function(datei) {
   xml <- xml2::read_xml(unz(datei, "word/document.xml"))
@@ -306,7 +307,7 @@ rohdaten_einlesen <- function(ordner) {
   dateiinfo <- tibble(
     quelldatei  = basename(dateien),
     land        = land_aus_dateiname(dateien),
-    suchbegriff = vapply(dateien, deckblatt_lesen, character(1), USE.NAMES = FALSE)
+    suchanfrage = vapply(dateien, deckblatt_lesen, character(1), USE.NAMES = FALSE)
   )
 
   # Schritt 3
@@ -328,7 +329,7 @@ rohdaten_einlesen <- function(ordner) {
       ueberschrift = str_squish(Headline),
       autor        = str_squish(str_remove(Author, "^(By|Von) ")),
       rubrik       = str_squish(Section),
-      laenge       = as.integer(str_remove_all(str_extract(Length, "\\d[\\d.,]*"), "[.,]")),
+      wortzahl     = as.integer(str_remove_all(str_extract(Length, "\\d[\\d.,]*"), "[.,]")),
       text         = Article
     ) %>%
     left_join(dateiinfo, by = "quelldatei")
@@ -344,7 +345,7 @@ rohdaten_einlesen <- function(ordner) {
     relocate(text, .after = last_col())
 }
 
-suchbegriffe_lesen <- function(datei) {
+suchanfragen_lesen <- function(datei) {
   if (!file.exists(datei)) {
     warning("Suchbegriffsliste fehlt: ", datei, call. = FALSE)
     return(character(0))
@@ -446,7 +447,7 @@ begriffe_zerlegen <- function(anfragen) {
 # Schritt 6: Kookkurrenz-Vorschläge für eine Sprache.
 suchvorschlaege <- function(texte, muster, sprache, fenster = FENSTER,
                             min_haeufigkeit = MIN_HAEUFIGKEIT,
-                            anzahl = ANZAHL_VORSCHLAEGE) {
+                            max_vorschlaege = MAX_VORSCHLAEGE) {
   toks <- tokens(texte, remove_punct = TRUE, remove_numbers = TRUE,
                  remove_symbols = TRUE, remove_url = TRUE) %>%
     tokens_tolower() %>%
@@ -454,7 +455,7 @@ suchvorschlaege <- function(texte, muster, sprache, fenster = FENSTER,
     tokens_select("*", min_nchar = 3, padding = TRUE)
   muster <- phrase(muster)
 
-  # Umfeld der Suchbegriffe (ohne die Begriffe selbst) vs. übriger Text
+  # Umfeld der Begriffe (ohne die Begriffe selbst) vs. übriger Text
   innen  <- tokens_keep(toks, muster, window = fenster, padding = TRUE) %>%
     tokens_remove(muster, padding = TRUE)
   aussen <- tokens_remove(toks, muster, window = fenster, padding = TRUE)
@@ -472,7 +473,7 @@ suchvorschlaege <- function(texte, muster, sprache, fenster = FENSTER,
       filter(chi2 > 0) %>%
       transmute(begriff = feature, chi2 = round(chi2, 1),
                 im_umfeld = n_target, sonst = n_reference) %>%
-      head(anzahl)
+      head(max_vorschlaege)
   }
 
   ausdruecke <- textstat_collocations(innen, size = 2:3, min_count = min_haeufigkeit)
@@ -481,8 +482,8 @@ suchvorschlaege <- function(texte, muster, sprache, fenster = FENSTER,
       as.data.frame() %>%
       filter(z > 3) %>%
       arrange(desc(count)) %>%
-      transmute(begriff = collocation, anzahl = count, z = round(z, 1)) %>%
-      head(anzahl)
+      transmute(begriff = collocation, haeufigkeit = count, z = round(z, 1)) %>%
+      head(max_vorschlaege)
   } else {
     ausdruecke <- NULL
   }
@@ -497,19 +498,19 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
 
   projektordner_pruefen()
   dir.create(AUSGABE_ORDNER, showWarnings = FALSE, recursive = TRUE)
-  csv_schreiben <- function(daten, name) {
+  bericht_speichern <- function(daten, name) {
     csv_speichern(daten, file.path(AUSGABE_ORDNER, name))
   }
 
   # Schritte 2–4
   artikel   <- rohdaten_einlesen(ROHDATEN_ORDNER)
-  begriffe  <- suchbegriffe_lesen(SUCHBEGRIFFE_DATEI)
+  anfragen  <- suchanfragen_lesen(SUCHBEGRIFFE_DATEI)
   zeitungen <- zeitungen_lesen(ZEITUNGEN_DATEI)
 
   artikel <- artikel %>%
     mutate(
       zeitung      = zeitung_zuordnen(quelle, zeitungen),
-      land_liste   = zeitungen$land[match(zeitung, zeitungen$zeitung)],
+      land_laut_liste = zeitungen$land[match(zeitung, zeitungen$zeitung)],
       schluessel   = artikel_schluessel(coalesce(zeitung, quelle),
                                         coalesce(format(datum), datum_roh),
                                         ueberschrift),
@@ -517,17 +518,17 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
     )
 
   # Jeder Artikel nur einmal (für Zählungen nach Land, Zeitung, Zeit, Sprache)
-  eindeutig <- artikel %>%
+  ohne_dubletten <- artikel %>%
     group_by(schluessel) %>%
-    mutate(n_suchbegriffe = n_distinct(suchbegriff),
-           alle_suchbegriffe = paste(sort(unique(suchbegriff)), collapse = " | ")) %>%
+    mutate(n_anfragen = n_distinct(suchanfrage),
+           alle_anfragen = paste(sort(unique(suchanfrage)), collapse = " | ")) %>%
     slice(1) %>%
     ungroup()
 
   # --- 5. Übersicht: alle Zählungen in EINER Tabelle (uebersicht.csv)
   # Eine Zeile je Zahl. Spalten: bereich (wonach gezählt), merkmal (welcher
   # Wert), Anzahl Artikel in UK, DE und gesamt. In Excel nach "bereich" filtern.
-  # Jeder Artikel zählt einmal, auch wenn mehrere Suchbegriffe ihn fanden.
+  # Jeder Artikel zählt einmal, auch wenn mehrere Suchanfragen ihn fanden.
   # Ausnahmen: "Gesamt / Artikel inkl. Mehrfachfunde" und bereich "Datei".
 
   # Zählt Artikel je Merkmal und Land. Reihenfolge: nach Merkmal (alphabetisch
@@ -548,7 +549,7 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
            UK = 0L, DE = 0L, gesamt = 0L)
   }
 
-  mit_datum <- eindeutig %>% filter(!is.na(datum))
+  mit_datum <- ohne_dubletten %>% filter(!is.na(datum))
   vor_nach  <- function(datum) {
     factor(if_else(datum < STICHTAG, "vor 7.10.2023", "ab 7.10.2023"),
            levels = c("vor 7.10.2023", "ab 7.10.2023"))
@@ -559,59 +560,59 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
 
   # Auffälligkeiten: eine Zeile pro Artikel und Grund (-> auffaelligkeiten.csv)
   auffaellig <- bind_rows(
-    eindeutig %>% filter(is.na(datum)) %>% mutate(grund = "kein erkennbares Datum"),
-    eindeutig %>% filter(datum < UNTERSUCHUNGSZEITRAUM[1] | datum > UNTERSUCHUNGSZEITRAUM[2]) %>%
+    ohne_dubletten %>% filter(is.na(datum)) %>% mutate(grund = "kein erkennbares Datum"),
+    ohne_dubletten %>% filter(datum < UNTERSUCHUNGSZEITRAUM[1] | datum > UNTERSUCHUNGSZEITRAUM[2]) %>%
       mutate(grund = "außerhalb 2020-01-01 bis 2026-12-31"),
-    eindeutig %>% filter(is.na(zeitung)) %>% mutate(grund = "Quelle nicht im Sample (zeitungen.csv)"),
-    artikel %>% filter(!is.na(land_liste), land != land_liste) %>%
+    ohne_dubletten %>% filter(is.na(zeitung)) %>% mutate(grund = "Quelle nicht im Sample (zeitungen.csv)"),
+    artikel %>% filter(!is.na(land_laut_liste), land != land_laut_liste) %>%
       distinct(schluessel, quelldatei, .keep_all = TRUE) %>%
       mutate(grund = "Land im Dateinamen passt nicht zu zeitungen.csv"),
-    eindeutig %>% filter(nicht_artikel) %>% mutate(grund = "Nicht-Artikel (Börsenbericht/Tabelle)"),
-    eindeutig %>% filter(is.na(sprache) | !sprache %in% c("de", "en")) %>%
+    ohne_dubletten %>% filter(nicht_artikel) %>% mutate(grund = "Nicht-Artikel (Börsenbericht/Tabelle)"),
+    ohne_dubletten %>% filter(is.na(sprache) | !sprache %in% c("de", "en")) %>%
       mutate(grund = "Sprache nicht Deutsch/Englisch")
   ) %>%
     select(grund, land, quelle, datum_roh, ueberschrift, quelldatei) %>%
     arrange(grund, land, quelle)
 
-  # Paare von Suchbegriffen, die denselben Artikel gefunden haben
-  begriff_je_artikel <- artikel %>% distinct(schluessel, suchbegriff)
-  paare <- begriff_je_artikel %>%
-    inner_join(begriff_je_artikel, by = "schluessel", relationship = "many-to-many") %>%
-    filter(suchbegriff.x < suchbegriff.y) %>%
-    left_join(eindeutig %>% select(schluessel, land), by = "schluessel")
+  # Paare von Suchanfragen, die denselben Artikel gefunden haben
+  anfrage_je_artikel <- artikel %>% distinct(schluessel, suchanfrage)
+  paare <- anfrage_je_artikel %>%
+    inner_join(anfrage_je_artikel, by = "schluessel", relationship = "many-to-many") %>%
+    filter(suchanfrage.x < suchanfrage.y) %>%
+    left_join(ohne_dubletten %>% select(schluessel, land), by = "schluessel")
 
-  fehlende_begriffe   <- setdiff(begriffe, artikel$suchbegriff)
-  sample_ohne_artikel <- setdiff(zeitungen$zeitung, eindeutig$zeitung)
+  fehlende_anfragen   <- setdiff(anfragen, artikel$suchanfrage)
+  sample_ohne_artikel <- setdiff(zeitungen$zeitung, ohne_dubletten$zeitung)
 
   uebersicht <- bind_rows(
     zaehlen(artikel %>% distinct(quelldatei, land), "Gesamt", "Dateien"),
     zaehlen(artikel, "Gesamt", "Artikel inkl. Mehrfachfunde"),
-    zaehlen(eindeutig, "Gesamt", "eindeutige Artikel"),
+    zaehlen(ohne_dubletten, "Gesamt", "Artikel ohne Dubletten"),
     zaehlen(mit_datum, "Vor/nach 7.10.2023 (alle)", vor_nach(datum)),
     zaehlen(mit_datum %>% filter(datum >= korpus_von, datum <= korpus_bis),
             "Vor/nach 7.10.2023 (±1 Jahr wie Korpus)", vor_nach(datum)),
-    zaehlen(artikel %>% distinct(schluessel, suchbegriff, .keep_all = TRUE),
-            "Suchbegriff", suchbegriff, nach_anzahl = TRUE),
-    nullzeilen("Suchbegriff", paste(fehlende_begriffe, "(keine Datei)")),
-    zaehlen(eindeutig %>% filter(n_suchbegriffe == 1),
-            "Suchbegriff (einziger Fund)", alle_suchbegriffe, nach_anzahl = TRUE),
-    zaehlen(eindeutig, "Überschneidung",
-            paste("von", n_suchbegriffe, "Suchbegriff(en) gefunden")),
+    zaehlen(artikel %>% distinct(schluessel, suchanfrage, .keep_all = TRUE),
+            "Suchanfrage", suchanfrage, nach_anzahl = TRUE),
+    nullzeilen("Suchanfrage", paste(fehlende_anfragen, "(keine Datei)")),
+    zaehlen(ohne_dubletten %>% filter(n_anfragen == 1),
+            "Suchanfrage (nur hier gefunden)", alle_anfragen, nach_anzahl = TRUE),
+    zaehlen(ohne_dubletten, "Überschneidung",
+            paste("von", n_anfragen, "Suchanfrage(n) gefunden")),
     zaehlen(paare, "Überschneidung (Paare)",
-            paste(suchbegriff.x, "&", suchbegriff.y), nach_anzahl = TRUE),
-    zaehlen(eindeutig %>% filter(!is.na(zeitung)), "Zeitung (Sample)", zeitung,
+            paste(suchanfrage.x, "&", suchanfrage.y), nach_anzahl = TRUE),
+    zaehlen(ohne_dubletten %>% filter(!is.na(zeitung)), "Zeitung (Sample)", zeitung,
             nach_anzahl = TRUE),
     nullzeilen("Zeitung (Sample)", sample_ohne_artikel),
-    zaehlen(eindeutig %>% filter(is.na(zeitung)), "Quelle nicht im Sample", quelle,
+    zaehlen(ohne_dubletten %>% filter(is.na(zeitung)), "Quelle nicht im Sample", quelle,
             nach_anzahl = TRUE),
     zaehlen(mit_datum, "Jahr", format(datum, "%Y")),
     zaehlen(mit_datum, "Monat", format(datum, "%Y-%m")),
-    zaehlen(eindeutig, "Sprache", coalesce(sprache, "unbekannt"), nach_anzahl = TRUE),
+    zaehlen(ohne_dubletten, "Sprache", coalesce(sprache, "unbekannt"), nach_anzahl = TRUE),
     zaehlen(auffaellig, "Auffälligkeit", grund, nach_anzahl = TRUE),
     zaehlen(artikel, "Datei", quelldatei)
   )
-  csv_schreiben(uebersicht, "uebersicht.csv")
-  csv_schreiben(auffaellig, "auffaelligkeiten.csv")
+  bericht_speichern(uebersicht, "uebersicht.csv")
+  bericht_speichern(auffaellig, "auffaelligkeiten.csv")
 
   # --- 5b. Histogramm: Artikel je Monat, Anteil UK/DE im Balken
   if (nrow(mit_datum) > 0) {
@@ -628,7 +629,7 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
       expand_limits(x = UNTERSUCHUNGSZEITRAUM) +   # Lücken im Zeitraum sichtbar
       labs(x = NULL, y = "Artikel je Monat", fill = "Land",
            title = "Verteilung der Artikel über die Zeit",
-           subtitle = "jeder Artikel einmal gezählt, auch wenn mehrere Suchbegriffe ihn fanden") +
+           subtitle = "jeder Artikel einmal gezählt, auch wenn mehrere Suchanfragen ihn fanden") +
       theme_minimal(base_size = 12) +
       theme(panel.grid.minor = element_blank(),
             panel.grid.major.x = element_blank(),
@@ -638,7 +639,7 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
   }
 
   # --- 6. Begriffsfindung über Kookkurrenz
-  muster <- begriffe_zerlegen(c(begriffe, unique(artikel$suchbegriff)))
+  muster <- begriffe_zerlegen(c(anfragen, unique(artikel$suchanfrage)))
   vorschlag_text <- c(
     "Suchvorschläge aus Kookkurrenz",
     paste0("Erstellt: ", format(Sys.time(), "%Y-%m-%d %H:%M")),
@@ -657,11 +658,11 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
   sprachen <- c(en = "Englisch", de = "Deutsch")
   for (kuerzel in names(sprachen)) {
     texte <- classification_entfernen(
-      eindeutig$text[eindeutig$sprache %in% kuerzel & !eindeutig$nicht_artikel])
+      ohne_dubletten$text[ohne_dubletten$sprache %in% kuerzel & !ohne_dubletten$nicht_artikel])
     vorschlag_text <- c(vorschlag_text, "",
                         paste0("== ", sprachen[kuerzel], " (", length(texte), " Artikel) =="))
     if (length(texte) == 0 || length(muster) == 0) {
-      vorschlag_text <- c(vorschlag_text, "(keine Artikel oder keine Suchbegriffe)")
+      vorschlag_text <- c(vorschlag_text, "(keine Artikel oder keine Suchanfragen)")
       next
     }
     v <- suchvorschlaege(texte, muster, kuerzel)
@@ -675,7 +676,7 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
   # --- Kurzbericht in der Konsole (Auszug aus uebersicht.csv)
   cat("\n================ ABDECKUNGSBERICHT ================\n")
   for (b in c("Gesamt", "Vor/nach 7.10.2023 (alle)", "Vor/nach 7.10.2023 (±1 Jahr wie Korpus)",
-              "Suchbegriff", "Überschneidung", "Sprache", "Auffälligkeit")) {
+              "Suchanfrage", "Überschneidung", "Sprache", "Auffälligkeit")) {
     cat("\n", b, ":\n", sep = "")
     teil <- uebersicht[uebersicht$bereich == b, -1]
     if (nrow(teil) == 0) cat("  (keine Artikel)\n")
