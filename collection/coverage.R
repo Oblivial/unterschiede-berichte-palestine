@@ -253,13 +253,11 @@ suchanfragen_lesen <- function(pfad) {
 }
 
 # CSV-Format für deutsches Excel: Semikolon als Trennzeichen, Komma als
-# Dezimalzeichen (write.csv2/read.csv2) und UTF-8 mit BOM, sonst zeigt
+# Dezimalzeichen (einlesen mit read.csv2) und UTF-8 mit BOM, sonst zeigt
 # Excel Umlaute falsch an. Gilt für alle CSVs des Projekts.
 csv_speichern <- function(daten, pfad) {
-  datei <- file(pfad, open = "w", encoding = "UTF-8")
-  on.exit(close(datei))
-  writeLines("\ufeff", datei, sep = "")   # BOM: "diese Datei ist UTF-8"
-  write.csv2(daten, datei, row.names = FALSE, na = "")
+  data.table::fwrite(daten, pfad, sep = ";", dec = ",", na = "",
+                     bom = TRUE, encoding = "UTF-8")
 }
 
 zeitungen_aus_quellen <- function(quellen, zeitungen) {
@@ -316,12 +314,6 @@ zellen_bilden <- function(von = KORPUS_VON, bis = KORPUS_BIS,
              beginn = pmax(beginn, von), ende = pmin(ende, bis)) %>%
       arrange(zelle)
   )
-}
-
-zellennummern_aus_datumsangaben <- function(datumsangaben, zellen) {
-  i <- findInterval(as.numeric(datumsangaben), as.numeric(zellen$beginn))
-  i[i == 0] <- NA
-  return(ifelse(!is.na(i) & datumsangaben <= zellen$ende[i], zellen$zelle[i], NA_integer_))
 }
 
 # Die Einheit steht im Achsentitel (zellen_einheit()), deshalb nur die Nummer.
@@ -582,8 +574,9 @@ if (!NUR_FUNKTIONEN_LADEN) {
   in_zellen <- function(daten) {
     return(
       daten %>%
-        mutate(zelle = zellennummern_aus_datumsangaben(datum, zellen)) %>%
-        filter(!is.na(zelle), land %in% names(LAENDER_FARBEN)) %>%
+        # Artikel außerhalb des Korpus-Zeitraums fallen hier heraus
+        inner_join(zellen, join_by(between(datum, beginn, ende))) %>%
+        filter(land %in% names(LAENDER_FARBEN)) %>%
         mutate(zelle = factor(zelle, levels = zellen$zelle),
                land  = factor(land, levels = names(LAENDER_FARBEN)))
     )
