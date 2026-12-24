@@ -584,6 +584,19 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
     )
   }
 
+  # Grafik als PNG speichern und zusätzlich in RStudio unter "Plots" anzeigen.
+  # Nur interaktiv: mit Rscript entstünde sonst eine überflüssige Rplots.pdf.
+  # Klappt das Anzeigen nicht (z. B. Plots-Fenster zu klein), läuft der Bericht
+  # still weiter; die PNG ist dann schon gespeichert.
+  grafik_ausgeben <- function(grafik, name, hoehe) {
+    ggsave(file.path(AUSGABE_ORDNER, name), grafik,
+           width = 12, height = hoehe, dpi = 150, bg = "white")
+    if (interactive()) {
+      suppressWarnings(try(print(grafik), silent = TRUE))
+    }
+    return(invisible(NULL))
+  }
+
   # 5b. Histogramm: Artikel je Zelle, Anteil der Zeitungen im Balken
   # (UK-Zeitungen in Blautönen, DE-Zeitungen in Orangetönen, siehe
   # zeitung_farben()). UK und DE im selben Balken, die Farben trennen sie.
@@ -600,8 +613,7 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
            title = paste0("Artikel je Zelle und Zeitung (", zeitraum_text, ")"),
            subtitle = paste("Jeder Artikel einmal gezählt, auch wenn mehrere",
                             "Suchanfragen ihn fanden; grau = Quelle nicht im Sample"))
-    ggsave(file.path(AUSGABE_ORDNER, "zeitungen_zeit.png"), grafik,
-           width = 12, height = 5.5, dpi = 150, bg = "white")
+    grafik_ausgeben(grafik, "zeitungen_zeit.png", hoehe = 5.5)
   }
 
   # 5c. Liniengrafik: Funde je Suchanfrage und Zelle, UK und DE getrennt.
@@ -634,8 +646,7 @@ if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE
            title = paste0("Funde je Suchanfrage und Zelle (", zeitraum_text, ")"),
            subtitle = paste("Ein Artikel zählt bei jeder Suchanfrage, die ihn fand.",
                             "Die y-Achse hat je Land eine eigene Skala."))
-    ggsave(file.path(AUSGABE_ORDNER, "suchanfragen_zeit.png"), grafik,
-           width = 12, height = 7, dpi = 150, bg = "white")
+    grafik_ausgeben(grafik, "suchanfragen_zeit.png", hoehe = 7)
   }
 
   # --- 6. Begriffsfindung über Kookkurrenz
