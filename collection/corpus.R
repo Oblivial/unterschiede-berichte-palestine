@@ -102,9 +102,9 @@ AEHNLICHKEIT_SCHWELLE <- 0.95
 
 # --- 1.–4. FUNKTIONEN AUS coverage.R LADEN UND ROHDATEN EINLESEN ------------
 
-# coverage.R in eine eigene Umgebung laden: nur die Funktionen, ohne Bericht.
+# coverage.R in eine eigene Umgebung laden: Dadurch ist dort
+# NUR_FUNKTIONEN_LADEN = TRUE, es kommen nur die Funktionen, kein Bericht.
 cov <- new.env()
-cov$NUR_FUNKTIONEN_LADEN <- TRUE
 source("collection/coverage.R", local = cov, encoding = "UTF-8")
 
 if (!startsWith(AUSGABE_DATEI, "00_ablage/")) {

@@ -82,6 +82,11 @@
 
 # --- EINSTELLUNGEN -----------------------------------------------------------
 
+# FALSE: ganzer Bericht (Skript direkt ausgeführt). TRUE: nur Funktionen und
+# Einstellungen, kein Bericht. Ergibt sich von selbst: TRUE, sobald das Skript
+# in eine eigene Umgebung geladen wird, wie corpus.R es macht.
+NUR_FUNKTIONEN_LADEN <- !identical(environment(), globalenv())
+
 ROHDATEN_ORDNER    <- "00_ablage/rohdaten"
 SUCHBEGRIFFE_DATEI <- "collection/suchbegriffe.txt"
 ZEITUNGEN_DATEI    <- "collection/zeitungen.csv"
@@ -433,7 +438,7 @@ suchvorschlaege <- function(texte, muster, sprache, fenster = FENSTER,
 
 # --- BERICHT -----------------------------------------------------------------
 # Läuft nicht, wenn dieses Skript nur für die Funktionen geladen wird (z.B. von corpus.R).
-if (!isTRUE(get0("NUR_FUNKTIONEN_LADEN", envir = environment(), inherits = FALSE))) {
+if (!NUR_FUNKTIONEN_LADEN) {
 
   dir.create(AUSGABE_ORDNER, showWarnings = FALSE, recursive = TRUE)
   bericht_speichern <- function(daten, name) {
