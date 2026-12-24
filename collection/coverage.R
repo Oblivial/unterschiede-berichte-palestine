@@ -106,6 +106,9 @@ KORPUS_BIS <- seq(STICHTAG, by = "2 year",  length.out = 2)[2] - 1   # 2024-10-0
 # "30 days", "2 weeks". Die Grafiken zählen in diesen Zellen.
 ZELLE_LAENGE <- "1 month"
 
+# So viele Artikel sollen später je Zeitung und Zelle gezogen werden
+STICHPROBE_N <- 30
+
 # Überschriften, die auf Nicht-Artikel hinweisen (regulärer Ausdruck,
 # Groß-/Kleinschreibung egal). Bei Bedarf ergänzen.
 NICHT_ARTIKEL_MUSTER <- "market pulse|market daily|top movers|end of day \\(eod\\)"
@@ -323,6 +326,16 @@ zellen_beschriftung <- function(zellen) {
                 if_else(zellen$vollstaendig, "", "*")))
 }
 
+# Wie weit liegt der Mittelwert einer Stichprobe aus n Artikeln in 95 % der Fälle
+# höchstens neben dem Mittelwert aller Artikel (in %)? Der Teil sqrt(1 - n / N)
+# berücksichtigt, dass ohne Zurücklegen aus nur N Artikeln gezogen wird.
+erwartete_abweichung <- function(werte, n = STICHPROBE_N) {
+  werte <- werte[!is.na(werte)]
+  N <- length(werte)
+  if (N < n) return(NA_real_)
+  return(1.96 * sd(werte) / sqrt(n) * sqrt(1 - n / N) / mean(werte) * 100)
+}
+
 zellen_einheit <- function(laenge = ZELLE_LAENGE) {
   teile <- str_match(str_to_lower(str_squish(laenge)), "^(\\d*) ?([a-z]+?)s?$")
   anzahl  <- if (is.na(teile[1]) || teile[2] == "") 1 else as.integer(teile[2])
@@ -462,16 +475,13 @@ if (!NUR_FUNKTIONEN_LADEN) {
   # Jeder Artikel nur einmal (für Zählungen nach Land, Zeitung, Zeit)
   ohne_dubletten <- artikel %>%
     group_by(schluessel) %>%
-    mutate(n_anfragen = n_distinct(suchanfrage),
-           alle_anfragen = paste(sort(unique(suchanfrage)), collapse = " | ")) %>%
+    mutate(n_anfragen = n_distinct(suchanfrage)) %>%
     slice(1) %>%
     ungroup()
 
-  # --- 5. Übersicht: alle Zählungen in EINER Tabelle (uebersicht.csv)
-  # Eine Zeile je Zahl. Spalten: bereich (wonach gezählt), merkmal (welcher
-  # Wert), Anzahl Artikel in UK, DE und gesamt. In Excel nach "bereich" filtern.
+  # --- 5. Zählungen für den Kurzbericht in der Konsole
   # Jeder Artikel zählt einmal, auch wenn mehrere Suchanfragen ihn fanden.
-  # Ausnahmen: "Gesamt / Artikel inkl. Mehrfachfunde" und bereich "Datei".
+  # Ausnahme: "Artikel inkl. Mehrfachfunde".
 
   # Zählt Artikel je Merkmal und Land. Reihenfolge: nach Merkmal (alphabetisch
   # bzw. Reihenfolge eines Faktors) oder nach Anzahl absteigend.
@@ -511,50 +521,57 @@ if (!NUR_FUNKTIONEN_LADEN) {
     select(grund, land, quelle, datum_roh, ueberschrift, quelldatei) %>%
     arrange(grund, land, quelle)
 
-  # Paare von Suchanfragen, die denselben Artikel gefunden haben
-  anfrage_je_artikel <- artikel %>% distinct(schluessel, suchanfrage)
-  paare <- anfrage_je_artikel %>%
-    inner_join(anfrage_je_artikel, by = "schluessel", relationship = "many-to-many") %>%
-    filter(suchanfrage.x < suchanfrage.y) %>%
-    left_join(ohne_dubletten %>% select(schluessel, land), by = "schluessel")
-
   fehlende_anfragen   <- setdiff(anfragen, artikel$suchanfrage)
   sample_ohne_artikel <- setdiff(zeitungen$teilname, ohne_dubletten$zeitung)
 
-  uebersicht <- bind_rows(
+  korpus_bereich <- paste0("Vor/nach 7.10.2023 (Korpus-Zeitraum ", format(KORPUS_VON, "%d.%m.%Y"),
+                           "–", format(KORPUS_BIS, "%d.%m.%Y"), ")")
+  zaehlungen <- bind_rows(
     zaehlen(artikel %>% distinct(quelldatei, land), "Gesamt", "Dateien"),
     zaehlen(artikel, "Gesamt", "Artikel inkl. Mehrfachfunde"),
     zaehlen(ohne_dubletten, "Gesamt", "Artikel ohne Dubletten"),
     zaehlen(mit_datum, "Vor/nach 7.10.2023 (alle)", vor_nach(datum)),
     zaehlen(mit_datum %>% filter(datum >= KORPUS_VON, datum <= KORPUS_BIS),
-            "Vor/nach 7.10.2023 (±1 Jahr wie Korpus)", vor_nach(datum)),
+            korpus_bereich, vor_nach(datum)),
     zaehlen(artikel %>% distinct(schluessel, suchanfrage, .keep_all = TRUE),
             "Suchanfrage", suchanfrage, nach_anzahl = TRUE),
-    nullzeilen("Suchanfrage", paste(fehlende_anfragen, "(keine Datei)")),
-    zaehlen(ohne_dubletten %>% filter(n_anfragen == 1),
-            "Suchanfrage (nur hier gefunden)", alle_anfragen, nach_anzahl = TRUE),
+    nullzeilen("Suchanfrage", paste0(fehlende_anfragen, " (keine Datei)", recycle0 = TRUE)),
     zaehlen(ohne_dubletten, "Überschneidung",
             paste("von", n_anfragen, "Suchanfrage(n) gefunden")),
-    zaehlen(paare, "Überschneidung (Paare)",
-            paste(suchanfrage.x, "&", suchanfrage.y), nach_anzahl = TRUE),
-    zaehlen(ohne_dubletten %>% filter(!is.na(zeitung)), "Zeitung (Sample)", zeitung,
-            nach_anzahl = TRUE),
-    nullzeilen("Zeitung (Sample)", sample_ohne_artikel),
-    zaehlen(ohne_dubletten %>% filter(is.na(zeitung)), "Quelle nicht im Sample", quelle,
-            nach_anzahl = TRUE),
-    zaehlen(mit_datum, "Jahr", format(datum, "%Y")),
-    zaehlen(mit_datum, "Monat", format(datum, "%Y-%m")),
-    zaehlen(auffaellig, "Auffälligkeit", grund, nach_anzahl = TRUE),
-    zaehlen(artikel, "Datei", quelldatei)
+    zaehlen(auffaellig, "Auffälligkeit", grund, nach_anzahl = TRUE)
   )
-  bericht_speichern(uebersicht, "uebersicht.csv")
   bericht_speichern(auffaellig, "auffaelligkeiten.csv")
+
+  # --- 5a. Übersicht: Zeitungen nach Zeit (uebersicht.csv)
+  # Eine Zeile je Zelle und Zeitung aus dem Sample, auch ohne Artikel (0).
+  zellen <- zellen_bilden()
+  je_zelle_und_zeitung <- mit_datum %>%
+    filter(!is.na(zeitung)) %>%
+    inner_join(zellen, join_by(between(datum, beginn, ende))) %>%
+    group_by(zelle, zeitung) %>%
+    summarise(artikel = n(), abweichung = erwartete_abweichung(wortzahl), .groups = "drop")
+  uebersicht <- zellen %>%
+    mutate(zeitraum = paste0("(", zellen_beschriftung(zellen), ") ", format(beginn, "%d.%m.%Y"),
+                             "–", format(ende, "%d.%m.%Y"))) %>%
+    cross_join(zeitungen %>% select(zeitung = teilname)) %>%
+    left_join(je_zelle_und_zeitung, by = c("zelle", "zeitung")) %>%
+    mutate(artikel = coalesce(artikel, 0L)) %>%
+    group_by(zelle) %>%
+    mutate(anteil = if (sum(artikel) > 0) artikel / sum(artikel) * 100 else NA_real_) %>%
+    ungroup() %>%
+    transmute(zeitraum, zeitung, artikel, anteil = round(anteil, 1),
+              verhaeltnis = round(artikel / STICHPROBE_N * 100), abweichung = round(abweichung, 1))
+  # Spaltenköpfe so, dass die Datei ohne dieses Skript verständlich ist
+  names(uebersicht) <- c(
+    "Zeitraum", "Zeitung", "Artikel", "Anteil im Zeitraum (%)",
+    paste0("Verhältnis zu ", STICHPROBE_N, " Artikeln (%)"),
+    paste0("Erwartete Abweichung der Wortzahl (± %) = 1,96 × Standardabweichung ÷ √", STICHPROBE_N,
+           " × √(1 − ", STICHPROBE_N, " ÷ Artikel) ÷ Mittelwert × 100"))
+  bericht_speichern(uebersicht, "uebersicht.csv")
 
   # --- 5b./5c. Grafiken in Zellen um den Stichtag (siehe ZELLE_LAENGE)
   # Nur der Korpus-Zeitraum (KORPUS_VON bis KORPUS_BIS), denn nur dort wird
   # später gezogen.
-  # Die Zählung nach Kalendermonaten über 2020–2026 steht in uebersicht.csv.
-  zellen <- zellen_bilden()
   # Bei vielen Zellen nur jede k-te beschriften (±1 immer), damit nichts überlappt
   jede_kte <- ceiling(nrow(zellen) / 24)
   zeitraum_text <- paste0("Korpus-Zeitraum ", format(KORPUS_VON, "%d.%m.%Y"), "–",
@@ -690,12 +707,12 @@ if (!NUR_FUNKTIONEN_LADEN) {
   writeLines(vorschlag_text, file.path(AUSGABE_ORDNER, "suchvorschlaege.txt"),
              useBytes = TRUE)
 
-  # --- Kurzbericht in der Konsole (Auszug aus uebersicht.csv)
+  # --- Kurzbericht in der Konsole
   cat("\n================ ABDECKUNGSBERICHT ================\n")
-  for (b in c("Gesamt", "Vor/nach 7.10.2023 (alle)", "Vor/nach 7.10.2023 (±1 Jahr wie Korpus)",
+  for (b in c("Gesamt", "Vor/nach 7.10.2023 (alle)", korpus_bereich,
               "Suchanfrage", "Überschneidung", "Auffälligkeit")) {
     cat("\n", b, ":\n", sep = "")
-    teil <- uebersicht[uebersicht$bereich == b, -1]
+    teil <- zaehlungen[zaehlungen$bereich == b, -1]
     if (nrow(teil) == 0) cat("  (keine Artikel)\n")
     else print(as.data.frame(teil), row.names = FALSE)
   }
@@ -703,7 +720,7 @@ if (!NUR_FUNKTIONEN_LADEN) {
     cat("\nZeitungen aus dem Sample OHNE Artikel:\n  ",
         paste(sample_ohne_artikel, collapse = ", "), "\n")
   }
-  cat("\nVollständig in", file.path(AUSGABE_ORDNER, "uebersicht.csv"),
+  cat("\nZeitungen nach Zeit in", file.path(AUSGABE_ORDNER, "uebersicht.csv"),
       "\nDazu auffaelligkeiten.csv, zeitungen_zeit.png, suchanfragen_zeit.png",
       "und suchvorschlaege.txt\n")
 }
