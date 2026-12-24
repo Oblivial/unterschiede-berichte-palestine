@@ -366,6 +366,7 @@ artikel_schluessel <- function(zeitung, datum, ueberschrift) {
 
 # quanteda kennt die Nexis-Platzhalter nicht und braucht eigene:
 # ! (beliebige Endung) -> *, * (ein Zeichen) -> ?
+# Aus '"west bank" or gaza' wird c("west bank", "gaza").
 begriffe_zerlegen <- function(anfragen) {
   teile <- unlist(lapply(anfragen[!is.na(anfragen)], function(a) {
     phrasen <- str_match_all(a, "\"([^\"]+)\"")[[1]][, 2]
@@ -377,14 +378,18 @@ begriffe_zerlegen <- function(anfragen) {
     return(c(phrasen, str_split(str_squish(rest), " ")[[1]]))
   }))
   teile <- str_to_lower(str_squish(teile))
+  # Reihenfolge wichtig: sonst würde das neue * gleich wieder zu ?
   teile <- str_replace_all(teile, fixed("*"), "?")
   teile <- str_replace_all(teile, fixed("!"), "*")
   return(unique(teile[nchar(teile) >= 2]))
 }
 
+# Welche Wörter stehen auffällig oft in der Nähe unserer Suchbegriffe?
 suchvorschlaege <- function(texte, muster, sprache, fenster = FENSTER,
                             min_haeufigkeit = MIN_HAEUFIGKEIT,
                             max_vorschlaege = MAX_VORSCHLAEGE) {
+  # padding = TRUE lässt für entfernte Wörter eine Lücke stehen, damit das
+  # Fenster die Abstände im Originaltext misst
   toks <- tokens(texte, remove_punct = TRUE, remove_numbers = TRUE,
                  remove_symbols = TRUE, remove_url = TRUE) %>%
     tokens_tolower() %>%
@@ -405,6 +410,7 @@ suchvorschlaege <- function(texte, muster, sprache, fenster = FENSTER,
 
   woerter <- NULL
   if (nfeat(d) > 0 && sum(d[seq_len(ndoc(d_innen)), ]) > 0) {
+    # Chi²-Test je Wort: Umfeld (target) gegen übrigen Text
     woerter <- textstat_keyness(d, target = seq_len(ndoc(d)) <= ndoc(d_innen)) %>%
       as.data.frame() %>%
       filter(chi2 > 0) %>%
@@ -413,10 +419,12 @@ suchvorschlaege <- function(texte, muster, sprache, fenster = FENSTER,
       head(max_vorschlaege)
   }
 
+  # Folgen aus 2-3 Wörtern, die öfter zusammenstehen als zufällig zu erwarten
   ausdruecke <- textstat_collocations(innen, size = 2:3, min_count = min_haeufigkeit)
   if (nrow(ausdruecke) > 0) {
     ausdruecke <- ausdruecke %>%
       as.data.frame() %>%
+      # z > 3: strenger als die üblichen 1,96, da sehr viele Ausdrücke getestet werden
       filter(z > 3) %>%
       arrange(desc(count)) %>%
       transmute(begriff = collocation, haeufigkeit = count, z = round(z, 1)) %>%
