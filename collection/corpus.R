@@ -10,7 +10,7 @@
 #
 # Wird ausgeführt, wenn coverage.R eine zufriedenstellende Abdeckung zeigt.
 # Das Skript hat KEINEN Zustand: Es baut den Korpus bei jedem Lauf komplett
-# neu aus den Rohdaten (dauert bei ca. 2500 Artikeln etwa zwei Minuten).
+# neu aus den Rohdaten (dauert bei ca. 2500 Artikeln etwa eine Minute).
 #
 # Ausführen im RStudio-Projekt (Arbeitsverzeichnis = Projektordner), z. B.
 # mit "Source".
@@ -46,19 +46,6 @@
 #      "Market Daily") und andere reine Tabellen
 #
 # 7. Dubletten entfernen:
-#    - Derselbe Artikel kommt in mehreren Suchen vor (Überschneidung der
-#      Suchanfragen) und oft auch mehrfach in einer Suche (Online- und
-#      Printfassung).
-#    - Gleicher Artikel = gleiche Zeitung + Datum + Überschrift; für fast
-#      gleiche Texte zusätzlich LexisNexisTools::lnt_similarity() prüfen
-#      (nur innerhalb derselben Zeitung und desselben Tages).
-#    - Fast gleiche Texte derselben Zeitung an verschiedenen Tagen (z. B.
-#      Agenturmeldung am Folgetag noch einmal): über gleiche Wortfolgen.
-#    - Behalten wird die früheste Fassung, am selben Tag die längste.
-#    - Beim Zusammenführen ALLE Suchanfragen behalten, die den Artikel
-#      gefunden haben (mehrere Werte, getrennt durch " | ").
-#    - Gefundene Fast-Dubletten stehen zur Kontrolle in
-#      00_ablage/korpus_dubletten.csv.
 #
 # 8. Spalten des fertigen Korpus (eine Zeile pro Artikel):
 #    - id          eigene, stabile ID aus Zeitung + Datum + Überschrift
@@ -97,14 +84,8 @@ STICHTAG    <- as.Date("2023-10-07")
 ZEITRAUM_VON <- as.Date("2022-10-07")   # 1 Jahr vor dem Stichtag
 ZEITRAUM_BIS <- as.Date("2024-10-06")   # 1 Jahr nach dem Stichtag
 
-# Ab dieser Ähnlichkeit (Kosinus, 0–1) gelten zwei Texte derselben Zeitung
-# vom selben Tag als Dublette (z. B. Online- und Printfassung mit leicht
-# geänderter Überschrift).
-AEHNLICHKEIT_SCHWELLE <- 0.95
-
-# An verschiedenen Tagen gelten zwei Texte derselben Zeitung als Dublette, wenn
-# sie mindestens diesen Anteil ihrer Folgen aus 5 Wörtern gemeinsam haben (0–1).
-WORTFOLGEN_SCHWELLE <- 0.6
+# Ab wann zwei Texte als Dublette gelten, steht in coverage.R
+# (TEXTANFANG_WOERTER), damit beide Skripte gleich zählen.
 
 
 # --- 1.–4. FUNKTIONEN AUS coverage.R LADEN UND ROHDATEN EINLESEN ------------
@@ -207,105 +188,24 @@ anzahl_notieren("ohne Nicht-Artikel (Börsenberichte, Tabellen)", artikel)
 
 # --- 7. DUBLETTEN ENTFERNEN --------------------------------------------------
 
-werte_zusammenfassen <- function(x) {
-  return(paste(sort(unique(unlist(strsplit(x, " | ", fixed = TRUE)))), collapse = " | "))
-}
+artikel <- cov$dubletten_schluessel(artikel)
 
-# Behalten wird die früheste Fassung (Datum der ersten Veröffentlichung), am
-# selben Tag die längste (meist die vollständige); Suchanfragen und Quelldateien
-# aller Fassungen bleiben erhalten.
-dubletten_zusammenfuehren <- function(daten, gruppe) {
-  return(
-    daten %>%
-      group_by({{ gruppe }}) %>%
-      mutate(suchanfragen = werte_zusammenfassen(suchanfragen),
-             quelldatei   = werte_zusammenfassen(quelldatei)) %>%
-      arrange(datum, desc(nchar(text)), quelldatei, lnt_id, .by_group = TRUE) %>%
-      slice(1) %>%
-      ungroup()
-  )
-}
+# Zur Kontrolle von Hand speichern: Artikel mit gleichem Textanfang, aber anderer
+# Überschrift oder anderem Tag (enthält nur Überschriften)
+gleicher_anfang <- artikel %>%
+  distinct(schluessel, zeitung, datum, ueberschrift) %>%
+  filter(n_distinct(cov$artikel_schluessel(zeitung, datum, ueberschrift)) > 1, .by = schluessel) %>%
+  arrange(schluessel, datum) %>%
+  transmute(gruppe = match(schluessel, unique(schluessel)), zeitung, datum, ueberschrift)
+cov$csv_speichern(gleicher_anfang, DUBLETTEN_DATEI)
 
+# Suchanfragen und Quelldateien aller Fassungen bleiben erhalten
+werte_zusammenfassen <- function(x) paste(sort(unique(x)), collapse = " | ")
 artikel <- artikel %>%
-  mutate(suchanfragen = suchanfrage,
-         schluessel = cov$artikel_schluessel(zeitung, datum, ueberschrift)) %>%
-  dubletten_zusammenfuehren(schluessel)
-anzahl_notieren("ohne Dubletten (Zeitung + Datum + Überschrift)", artikel)
-
-# Fast gleiche Texte an verschiedenen Tagen. Hier reicht der Vergleich von
-# lnt_similarity nicht: Er zählt nur, welche Wörter vorkommen, und hält deshalb
-# auch verschiedene Liveblogs und lange Berichte zum selben Thema für gleich.
-# Gleiche Wortfolgen gibt es dagegen nur bei wirklich übernommenem Text.
-paare_an_verschiedenen_tagen <- function(daten, schwelle = WORTFOLGEN_SCHWELLE) {
-  je_zeitung <- lapply(split(daten, daten$zeitung), function(d) {
-    woerter <- as.list(tokens_tolower(tokens(d$text, remove_punct = TRUE, remove_symbols = TRUE)))
-    folgen <- lapply(woerter, function(w) {
-      start <- seq_len(max(length(w) - 4, 0))
-      return(unique(paste(w[start], w[start + 1], w[start + 2], w[start + 3], w[start + 4])))
-    })
-    anzahl <- lengths(folgen, use.names = FALSE)
-    # Tabelle Artikel x Wortfolge; mit sich selbst multipliziert ergibt sie je
-    # Artikelpaar die Zahl der gemeinsamen Folgen
-    alle <- unlist(folgen, use.names = FALSE)
-    artikel_x_folge <- Matrix::sparseMatrix(i = rep(seq_along(folgen), anzahl),
-                                            j = match(alle, unique(alle)), x = 1,
-                                            dims = c(length(folgen), length(unique(alle))))
-    gemeinsam <- as(as(Matrix::tcrossprod(artikel_x_folge), "generalMatrix"), "TsparseMatrix")
-    return(
-      tibble(a = gemeinsam@i + 1L, b = gemeinsam@j + 1L, n = gemeinsam@x) %>%
-        filter(a < b, d$datum[a] != d$datum[b]) %>%
-        mutate(aehnlichkeit = n / (anzahl[a] + anzahl[b] - n)) %>%   # Jaccard
-        filter(aehnlichkeit >= schwelle) %>%
-        transmute(artikel_a = d$zeile[a], artikel_b = d$zeile[b],
-                  aehnlichkeit = round(aehnlichkeit, 3))
-    )
-  })
-  return(bind_rows(je_zeitung))
-}
-
-# Fast gleiche Texte vom selben Tag (z. B. Online-/Printfassung mit anderer Überschrift).
-# lnt_similarity vergleicht nur Artikel vom selben Tag; wir werten nur Paare
-# derselben Zeitung als Dublette (gleiche Agenturmeldung in zwei Zeitungen
-# bleibt zweimal im Korpus, weil wir Zeitungen vergleichen).
-artikel <- artikel %>% mutate(zeile = row_number())
-aehnlich <- if (nrow(artikel) > 1) {
-  lnt_similarity(texts = artikel$text, dates = artikel$datum, IDs = artikel$zeile,
-                 threshold = AEHNLICHKEIT_SCHWELLE, verbose = FALSE,
-                 rel_dist = FALSE)   # Zeichenabstand: ungenutzt, bei langen Texten sehr langsam
-} else NULL
-paare <- tibble(artikel_a = integer(0), artikel_b = integer(0), aehnlichkeit = numeric(0))
-if (!is.null(aehnlich) && nrow(aehnlich) > 0) {
-  paare <- as_tibble(aehnlich) %>%
-    transmute(artikel_a = as.integer(ID_original), artikel_b = as.integer(ID_duplicate),
-              aehnlichkeit = round(Similarity, 3)) %>%
-    filter(artikel$zeitung[artikel_a] == artikel$zeitung[artikel_b])
-}
-paare <- bind_rows("selber Tag" = paare,
-                   "verschiedene Tage" = paare_an_verschiedenen_tagen(artikel),
-                   .id = "vergleich")
-if (nrow(paare) > 0) {
-  # Zur Kontrolle von Hand speichern (enthält nur Überschriften)
-  cov$csv_speichern(paare %>% mutate(zeitung = artikel$zeitung[artikel_a],
-                                     datum_a = artikel$datum[artikel_a],
-                                     datum_b = artikel$datum[artikel_b],
-                                     ueberschrift_a = artikel$ueberschrift[artikel_a],
-                                     ueberschrift_b = artikel$ueberschrift[artikel_b]),
-                    DUBLETTEN_DATEI)
-
-  # Paare zu Gruppen verbinden (A~B und B~C -> A, B, C sind ein Artikel)
-  gruppe <- seq_len(nrow(artikel))
-  wurzel <- function(i) { while (gruppe[i] != i) i <- gruppe[i]; return(i) }
-  for (k in seq_len(nrow(paare))) {
-    a <- wurzel(paare$artikel_a[k])
-    b <- wurzel(paare$artikel_b[k])
-    if (a != b) gruppe[max(a, b)] <- min(a, b)
-  }
-  artikel$gruppe <- vapply(seq_len(nrow(artikel)), wurzel, integer(1))
-  artikel <- dubletten_zusammenfuehren(artikel, gruppe)
-}
-anzahl_notieren("ohne Fast-Dubletten (selber Tag / verschiedene Tage)", artikel)
-notieren("    gefundene Paare: ", sum(paare$vergleich == "selber Tag"), " am selben Tag, ",
-         sum(paare$vergleich == "verschiedene Tage"), " an verschiedenen Tagen")
+  mutate(suchanfragen = werte_zusammenfassen(suchanfrage),
+         quelldatei   = werte_zusammenfassen(quelldatei), .by = schluessel) %>%
+  distinct(schluessel, .keep_all = TRUE)
+anzahl_notieren("ohne Dubletten", artikel)
 
 
 # --- 8. SPALTEN DES FERTIGEN KORPUS ------------------------------------------

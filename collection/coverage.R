@@ -113,6 +113,11 @@ STICHPROBE_N <- 30
 # Groß-/Kleinschreibung egal). Bei Bedarf ergänzen.
 NICHT_ARTIKEL_MUSTER <- "market pulse|market daily|top movers|end of day \\(eod\\)"
 
+# Dubletten (gilt auch für corpus.R): Texte derselben Zeitung mit denselben
+# ersten Wörtern zählen als ein Artikel. Kleiner = es fällt mehr weg, aber auch
+# Liveblogs, die jeden Tag mit demselben Satz beginnen.
+TEXTANFANG_WOERTER <- 20
+
 # Begriffsfindung (Schritt 6)
 FENSTER        <- 10   # Wörter links und rechts der Suchbegriffe
 MIN_HAEUFIGKEIT <- 5   # Wörter/Ausdrücke, die seltener vorkommen, ignorieren
@@ -258,9 +263,14 @@ suchanfragen_lesen <- function(pfad) {
 # CSV-Format für deutsches Excel: Semikolon als Trennzeichen, Komma als
 # Dezimalzeichen (einlesen mit read.csv2) und UTF-8 mit BOM, sonst zeigt
 # Excel Umlaute falsch an. Gilt für alle CSVs des Projekts.
-csv_speichern <- function(daten, pfad) {
-  data.table::fwrite(daten, pfad, sep = ";", dec = ",", na = "",
-                     bom = TRUE, encoding = "UTF-8")
+# kopf: optionale Tabelle mit Erklärungen, die über den Daten steht.
+csv_speichern <- function(daten, pfad, kopf = NULL) {
+  if (!is.null(kopf)) {
+    data.table::fwrite(kopf, pfad, sep = ";", dec = ",", na = "", col.names = FALSE,
+                       bom = TRUE, encoding = "UTF-8")
+  }
+  data.table::fwrite(daten, pfad, sep = ";", dec = ",", na = "", col.names = TRUE,
+                     append = !is.null(kopf), bom = is.null(kopf), encoding = "UTF-8")
 }
 
 zeitungen_aus_quellen <- function(quellen, zeitungen) {
@@ -272,6 +282,7 @@ zeitungen_aus_quellen <- function(quellen, zeitungen) {
 # neu berechnet, Neues bekommt also automatisch eine Farbe.
 LAENDER_FARBEN <- c(UK = "#257de0", DE = "#f47230")
 ANDERE_FARBE   <- "#9c9c9c"   # Quellen außerhalb des Samples
+RASTER_FARBEN <- c("#5b3a94", "#d4d4d4", "#f6f6f6")   # reicht, reicht nicht, keine Artikel
 
 # Helle und dunkle Töne wechseln sich in der Reihenfolge ab, damit Nachbarn
 # (Teile eines Balkens, Einträge der Legende) gut zu unterscheiden sind.
@@ -326,23 +337,13 @@ zellen_beschriftung <- function(zellen) {
                 if_else(zellen$vollstaendig, "", "*")))
 }
 
-# Wie weit liegt der Mittelwert einer Stichprobe aus n Artikeln in 95 % der Fälle
-# höchstens neben dem Mittelwert aller Artikel (in %)? Der Teil sqrt(1 - n / N)
-# berücksichtigt, dass ohne Zurücklegen aus nur N Artikeln gezogen wird.
-erwartete_abweichung <- function(werte, n = STICHPROBE_N) {
-  werte <- werte[!is.na(werte)]
-  N <- length(werte)
-  if (N < n) return(NA_real_)
-  return(1.96 * sd(werte) / sqrt(n) * sqrt(1 - n / N) / mean(werte) * 100)
-}
-
 zellen_einheit <- function(laenge = ZELLE_LAENGE) {
   teile <- str_match(str_to_lower(str_squish(laenge)), "^(\\d*) ?([a-z]+?)s?$")
   anzahl  <- if (is.na(teile[1]) || teile[2] == "") 1 else as.integer(teile[2])
   einheit <- c(day = "Tage", week = "Wochen", month = "Monate",
                quarter = "Quartale", year = "Jahre")[teile[3]]
-  if (is.na(einheit)) return(paste("Zellen à", laenge))
-  return(if (anzahl == 1) einheit else paste("Zellen à", anzahl, einheit))
+  if (is.na(einheit)) return(paste("Zeiträume à", laenge))
+  return(if (anzahl == 1) einheit else paste("Zeiträume à", anzahl, einheit))
 }
 
 zeitung_farben <- function(zeitungen) {
@@ -375,6 +376,26 @@ vereinfachen <- function(x) {
 # ohne Groß-/Kleinschreibung, Satzzeichen und Leerzeichen.
 artikel_schluessel <- function(zeitung, datum, ueberschrift) {
   return(paste(vereinfachen(zeitung), format(datum), vereinfachen(ueberschrift), sep = " | "))
+}
+
+# Grober Dublettenfilter: Gleich ist, was in derselben Zeitung am selben Tag
+# dieselbe Überschrift hat oder (an beliebigen Tagen) denselben Textanfang, z. B.
+# Online- und Printfassung oder eine Meldung, die am Folgetag noch einmal kommt.
+# Alle Fassungen bekommen den Schlüssel der frühesten, am selben Tag der längsten.
+# Sie steht danach oben, distinct(schluessel) behält also genau diese.
+dubletten_schluessel <- function(daten, woerter = TEXTANFANG_WOERTER) {
+  return(
+    daten %>%
+      arrange(datum, desc(nchar(text))) %>%
+      mutate(schluessel = artikel_schluessel(coalesce(zeitung, quelle),
+                                             coalesce(format(datum), datum_roh), ueberschrift),
+             anfang = word(vereinfachen(str_sub(text, 1, 1000)), 1, woerter),
+             # Text kürzer als der verlangte Anfang: nur Überschrift und Tag zählen
+             anfang = if_else(is.na(anfang), schluessel, paste(coalesce(zeitung, quelle), anfang))) %>%
+      mutate(anfang = first(anfang), .by = schluessel) %>%
+      mutate(schluessel = first(schluessel), .by = anfang) %>%
+      select(-anfang)
+  )
 }
 
 # quanteda kennt die Nexis-Platzhalter nicht und braucht eigene:
@@ -454,8 +475,8 @@ suchvorschlaege <- function(texte, muster, sprache, fenster = FENSTER,
 if (!NUR_FUNKTIONEN_LADEN) {
 
   dir.create(AUSGABE_ORDNER, showWarnings = FALSE, recursive = TRUE)
-  bericht_speichern <- function(daten, name) {
-    csv_speichern(daten, file.path(AUSGABE_ORDNER, name))
+  bericht_speichern <- function(daten, name, kopf = NULL) {
+    csv_speichern(daten, file.path(AUSGABE_ORDNER, name), kopf)
   }
 
   artikel   <- rohdaten_einlesen(ROHDATEN_ORDNER)
@@ -466,48 +487,15 @@ if (!NUR_FUNKTIONEN_LADEN) {
     mutate(
       zeitung      = zeitungen_aus_quellen(quelle, zeitungen),
       land_laut_liste = zeitungen$land[match(zeitung, zeitungen$teilname)],
-      schluessel   = artikel_schluessel(coalesce(zeitung, quelle),
-                                        coalesce(format(datum), datum_roh),
-                                        ueberschrift),
       nicht_artikel = ist_nicht_artikel(ueberschrift, text)
-    )
+    ) %>%
+    dubletten_schluessel()
 
   # Jeder Artikel nur einmal (für Zählungen nach Land, Zeitung, Zeit)
-  ohne_dubletten <- artikel %>%
-    group_by(schluessel) %>%
-    mutate(n_anfragen = n_distinct(suchanfrage)) %>%
-    slice(1) %>%
-    ungroup()
-
-  # --- 5. Zählungen für den Kurzbericht in der Konsole
-  # Jeder Artikel zählt einmal, auch wenn mehrere Suchanfragen ihn fanden.
-  # Ausnahme: "Artikel inkl. Mehrfachfunde".
-
-  # Zählt Artikel je Merkmal und Land. Reihenfolge: nach Merkmal (alphabetisch
-  # bzw. Reihenfolge eines Faktors) oder nach Anzahl absteigend.
-  zaehlen <- function(daten, bereich, merkmal, nach_anzahl = FALSE) {
-    tabelle <- daten %>%
-      mutate(merkmal = {{ merkmal }}) %>%
-      group_by(merkmal, .drop = FALSE) %>%   # Faktor-Stufen ohne Artikel: Zeile mit 0
-      summarise(UK = sum(land %in% "UK"), DE = sum(land %in% "DE"),
-                gesamt = n(), .groups = "drop") %>%
-      mutate(merkmal = as.character(merkmal))
-    if (nach_anzahl) tabelle <- arrange(tabelle, desc(gesamt), merkmal)
-    return(mutate(tabelle, bereich = bereich, .before = 1))
-  }
-  # Merkmale ohne einen einzigen Artikel als Zeile mit 0
-  nullzeilen <- function(bereich, merkmale) {
-    return(tibble(bereich = rep(bereich, length(merkmale)), merkmal = merkmale,
-                  UK = 0L, DE = 0L, gesamt = 0L))
-  }
-
+  ohne_dubletten <- artikel %>% distinct(schluessel, .keep_all = TRUE)
   mit_datum <- ohne_dubletten %>% filter(!is.na(datum))
-  vor_nach  <- function(datum) {
-    return(factor(if_else(datum < STICHTAG, "vor 7.10.2023", "ab 7.10.2023"),
-                  levels = c("vor 7.10.2023", "ab 7.10.2023")))
-  }
 
-  # Auffälligkeiten: eine Zeile pro Artikel und Grund (-> auffaelligkeiten.csv)
+  # --- 5. Auffälligkeiten: eine Zeile pro Artikel und Grund (-> auffaelligkeiten.csv)
   auffaellig <- bind_rows(
     ohne_dubletten %>% filter(is.na(datum)) %>% mutate(grund = "kein erkennbares Datum"),
     ohne_dubletten %>% filter(datum < UNTERSUCHUNGSZEITRAUM[1] | datum > UNTERSUCHUNGSZEITRAUM[2]) %>%
@@ -521,53 +509,48 @@ if (!NUR_FUNKTIONEN_LADEN) {
     select(grund, land, quelle, datum_roh, ueberschrift, quelldatei) %>%
     arrange(grund, land, quelle)
 
-  fehlende_anfragen   <- setdiff(anfragen, artikel$suchanfrage)
-  sample_ohne_artikel <- setdiff(zeitungen$teilname, ohne_dubletten$zeitung)
-
-  korpus_bereich <- paste0("Vor/nach 7.10.2023 (Korpus-Zeitraum ", format(KORPUS_VON, "%d.%m.%Y"),
-                           "–", format(KORPUS_BIS, "%d.%m.%Y"), ")")
-  zaehlungen <- bind_rows(
-    zaehlen(artikel %>% distinct(quelldatei, land), "Gesamt", "Dateien"),
-    zaehlen(artikel, "Gesamt", "Artikel inkl. Mehrfachfunde"),
-    zaehlen(ohne_dubletten, "Gesamt", "Artikel ohne Dubletten"),
-    zaehlen(mit_datum, "Vor/nach 7.10.2023 (alle)", vor_nach(datum)),
-    zaehlen(mit_datum %>% filter(datum >= KORPUS_VON, datum <= KORPUS_BIS),
-            korpus_bereich, vor_nach(datum)),
-    zaehlen(artikel %>% distinct(schluessel, suchanfrage, .keep_all = TRUE),
-            "Suchanfrage", suchanfrage, nach_anzahl = TRUE),
-    nullzeilen("Suchanfrage", paste0(fehlende_anfragen, " (keine Datei)", recycle0 = TRUE)),
-    zaehlen(ohne_dubletten, "Überschneidung",
-            paste("von", n_anfragen, "Suchanfrage(n) gefunden")),
-    zaehlen(auffaellig, "Auffälligkeit", grund, nach_anzahl = TRUE)
-  )
   bericht_speichern(auffaellig, "auffaelligkeiten.csv")
 
   # --- 5a. Übersicht: Zeitungen nach Zeit (uebersicht.csv)
   # Eine Zeile je Zelle und Zeitung aus dem Sample, auch ohne Artikel (0).
+  # Oben in der Datei stehen die Erklärungen der Spalten, darunter die Daten.
   zellen <- zellen_bilden()
   je_zelle_und_zeitung <- mit_datum %>%
     filter(!is.na(zeitung)) %>%
     inner_join(zellen, join_by(between(datum, beginn, ende))) %>%
     group_by(zelle, zeitung) %>%
-    summarise(artikel = n(), abweichung = erwartete_abweichung(wortzahl), .groups = "drop")
-  uebersicht <- zellen %>%
+    summarise(artikel = n(), woerter = mean(wortzahl, na.rm = TRUE), .groups = "drop")
+  zeitungen_nach_zeit <- zellen %>%
     mutate(zeitraum = paste0("(", zellen_beschriftung(zellen), ") ", format(beginn, "%d.%m.%Y"),
                              "–", format(ende, "%d.%m.%Y"))) %>%
     cross_join(zeitungen %>% select(zeitung = teilname)) %>%
     left_join(je_zelle_und_zeitung, by = c("zelle", "zeitung")) %>%
-    mutate(artikel = coalesce(artikel, 0L)) %>%
+    mutate(artikel = coalesce(artikel, 0L))
+  uebersicht <- zeitungen_nach_zeit %>%
     group_by(zelle) %>%
-    mutate(anteil = if (sum(artikel) > 0) artikel / sum(artikel) * 100 else NA_real_) %>%
+    mutate(anteil = if (sum(artikel) > 0) artikel / sum(artikel) * 100 else NA_real_,
+           zeitraum = if_else(row_number() == 1, zeitraum, NA)) %>%   # nur einmal je Zelle
     ungroup() %>%
     transmute(zeitraum, zeitung, artikel, anteil = round(anteil, 1),
-              verhaeltnis = round(artikel / STICHPROBE_N * 100), abweichung = round(abweichung, 1))
-  # Spaltenköpfe so, dass die Datei ohne dieses Skript verständlich ist
-  names(uebersicht) <- c(
-    "Zeitraum", "Zeitung", "Artikel", "Anteil im Zeitraum (%)",
-    paste0("Verhältnis zu ", STICHPROBE_N, " Artikeln (%)"),
-    paste0("Erwartete Abweichung der Wortzahl (± %) = 1,96 × Standardabweichung ÷ √", STICHPROBE_N,
-           " × √(1 − ", STICHPROBE_N, " ÷ Artikel) ÷ Mittelwert × 100"))
-  bericht_speichern(uebersicht, "uebersicht.csv")
+              verhaeltnis = round(artikel / STICHPROBE_N * 100), woerter = round(woerter))
+  names(uebersicht) <- c("Zeitraum", "Zeitung", "Artikel", "Anteil (%)",
+                         paste0("Verhältnis zu ", STICHPROBE_N, " (%)"),
+                         "Wörter je Artikel")
+  erklaerungen <- tibble(
+    spalte = c(names(uebersicht), NA),
+    erklaerung = c(
+      paste0(zellen_einheit(), " vor (-) bzw. ab (+) dem ", format(STICHTAG, "%d.%m.%Y"),
+             "; gilt für alle Zeilen bis zum nächsten Zeitraum"),
+      "Zeitungen aus collection/zeitungen.csv",
+      "Bisher geladene Artikel der Zeitung in diesem Zeitraum, jeder nur einmal gezählt (ohne Dubletten)",
+      "Anteil der Zeitung an allen Artikeln dieses Zeitraums",
+      paste0("Artikel ÷ ", STICHPROBE_N, " × 100. Ab 100 % reicht es für eine Stichprobe von ",
+             STICHPROBE_N, " Artikeln"),
+      paste("Durchschnittliche Wortzahl der Artikel. Auffällig hohe Werte deuten auf",
+            "sehr lange Texte wie Liveblogs hin"),
+      NA)   # Leerzeile vor den Daten
+  )
+  bericht_speichern(uebersicht, "uebersicht.csv", kopf = erklaerungen)
 
   # --- 5b./5c. Grafiken in Zellen um den Stichtag (siehe ZELLE_LAENGE)
   # Nur der Korpus-Zeitraum (KORPUS_VON bis KORPUS_BIS), denn nur dort wird
@@ -595,7 +578,7 @@ if (!NUR_FUNKTIONEN_LADEN) {
   }
   zellen_text <- paste0(
     zellen_einheit(), " ab dem ", format(STICHTAG, "%d.%m.%Y"), " (gestrichelt)",
-    if (!all(zellen$vollstaendig)) "; * = verkürzte Zelle am Rand des Zeitraums" else "")
+    if (!all(zellen$vollstaendig)) "; * = verkürzter Zeitraum am Rand" else "")
   in_zellen <- function(daten) {
     return(
       daten %>%
@@ -607,6 +590,22 @@ if (!NUR_FUNKTIONEN_LADEN) {
     )
   }
 
+  # Zwei Grafiken mit gleicher x-Achse untereinander, Flächen auf gleicher Breite.
+  # pdf(NULL): ggplotGrob() braucht ein offenes Grafikgerät und würde sonst
+  # mit Rscript eine Rplots.pdf anlegen.
+  untereinander <- function(oben, unten, hoehen) {
+    vorher <- grDevices::dev.cur()
+    grDevices::pdf(NULL)
+    on.exit({
+      grDevices::dev.off()
+      if (vorher > 1) grDevices::dev.set(vorher)   # zurück zum Plots-Fenster
+    })
+    beide <- rbind(ggplotGrob(oben), ggplotGrob(unten), size = "max")
+    flaechen <- beide$layout$t[beide$layout$name == "panel"]
+    beide$heights[flaechen] <- grid::unit(hoehen, "null")
+    return(beide)
+  }
+
   # Grafik als PNG speichern und zusätzlich in RStudio unter "Plots" anzeigen.
   # Nur interaktiv: mit Rscript entstünde sonst eine überflüssige Rplots.pdf.
   # Klappt das Anzeigen nicht (z. B. Plots-Fenster zu klein), läuft der Bericht
@@ -615,7 +614,10 @@ if (!NUR_FUNKTIONEN_LADEN) {
     ggsave(file.path(AUSGABE_ORDNER, name), grafik,
            width = 12, height = hoehe, dpi = 150, bg = "white")
     if (interactive()) {
-      suppressWarnings(try(print(grafik), silent = TRUE))
+      suppressWarnings(try({
+        if (is_ggplot(grafik)) print(grafik)
+        else { grid::grid.newpage(); grid::grid.draw(grafik) }
+      }, silent = TRUE))
     }
     return(invisible(NULL))
   }
@@ -623,20 +625,42 @@ if (!NUR_FUNKTIONEN_LADEN) {
   # 5b. Histogramm: Artikel je Zelle, Anteil der Zeitungen im Balken
   # (UK-Zeitungen in Blautönen, DE-Zeitungen in Orangetönen, siehe
   # zeitung_farben()). UK und DE im selben Balken, die Farben trennen sie.
+  # Darunter ein Raster: Reichen die Artikel je Zeitung für STICHPROBE_N?
   balken <- in_zellen(mit_datum)
   if (nrow(balken) > 0) {
     farben <- zeitung_farben(zeitungen)
-    grafik <- balken %>%
+    histogramm <- balken %>%
       mutate(zeitung = factor(coalesce(zeitung, "andere Quelle"), levels = names(farben))) %>%
       ggplot(aes(zelle, fill = zeitung)) +
       geom_bar(width = 0.85, colour = "white", linewidth = 0.3) +
       scale_fill_manual(values = farben, drop = TRUE) +
       zellen_achse() +
-      labs(x = zellen_text, y = "Artikel je Zelle", fill = "Zeitung",
-           title = paste0("Artikel je Zelle und Zeitung (", zeitraum_text, ")"),
+      theme(axis.text.x = element_blank()) +   # steht unter dem Raster
+      labs(x = NULL, y = "Artikel je Zeitraum", fill = "Zeitung",
+           title = paste0("Artikel je Zeitraum und Zeitung (", zeitraum_text, ")"),
            subtitle = paste("Jeder Artikel einmal gezählt, auch wenn mehrere",
                             "Suchanfragen ihn fanden; grau = Quelle nicht im Sample"))
-    grafik_ausgeben(grafik, "zeitungen_zeit.png", hoehe = 5.5)
+
+    stufen <- c(paste("reicht (ab", STICHPROBE_N, "Artikeln)"), "reicht noch nicht", "keine Artikel")
+    raster <- zeitungen_nach_zeit %>%
+      mutate(zelle   = factor(zelle, levels = zellen$zelle),
+             zeitung = factor(zeitung, levels = rev(zeitungen$teilname)),
+             stufe   = factor(case_when(artikel >= STICHPROBE_N ~ stufen[1],
+                                        artikel > 0 ~ stufen[2],
+                                        TRUE ~ stufen[3]), levels = stufen)) %>%
+      ggplot(aes(zelle, zeitung, fill = stufe)) +
+      geom_tile(colour = "white", linewidth = 0.6, show.legend = TRUE) +
+      geom_text(aes(label = if_else(artikel > 0, as.character(artikel), ""),
+                    colour = stufe), size = 2.3, show.legend = FALSE) +
+      scale_fill_manual(values = setNames(RASTER_FARBEN, stufen), drop = FALSE) +
+      scale_colour_manual(values = setNames(c("white", "#222222", "#222222"), stufen),
+                          guide = "none") +
+      zellen_achse() +
+      theme(panel.grid = element_blank()) +
+      labs(x = zellen_text, y = NULL, fill = paste("Stichprobe von", STICHPROBE_N),
+           subtitle = "Artikel je Zeitung und Zeitraum")
+    grafik <- untereinander(histogramm, raster, hoehen = c(2.2, 1))
+    grafik_ausgeben(grafik, "zeitungen_zeit.png", hoehe = 7.5)
   }
 
   # 5c. Liniengrafik: Funde je Suchanfrage und Zelle, UK und DE getrennt.
@@ -665,8 +689,8 @@ if (!NUR_FUNKTIONEN_LADEN) {
       geom_line(linewidth = 0.7) +
       scale_colour_manual(values = farben, breaks = names(farben)) +
       zellen_achse(skalen = "free_y") +
-      labs(x = zellen_text, y = "Funde je Zelle", colour = "Suchanfrage",
-           title = paste0("Funde je Suchanfrage und Zelle (", zeitraum_text, ")"),
+      labs(x = zellen_text, y = "Funde je Zeitraum", colour = "Suchanfrage",
+           title = paste0("Funde je Suchanfrage und Zeitraum (", zeitraum_text, ")"),
            subtitle = paste("Ein Artikel zählt bei jeder Suchanfrage, die ihn fand.",
                             "Die y-Achse hat je Land eine eigene Skala."))
     grafik_ausgeben(grafik, "suchanfragen_zeit.png", hoehe = 7)
@@ -707,20 +731,17 @@ if (!NUR_FUNKTIONEN_LADEN) {
   writeLines(vorschlag_text, file.path(AUSGABE_ORDNER, "suchvorschlaege.txt"),
              useBytes = TRUE)
 
-  # --- Kurzbericht in der Konsole
-  cat("\n================ ABDECKUNGSBERICHT ================\n")
-  for (b in c("Gesamt", "Vor/nach 7.10.2023 (alle)", korpus_bereich,
-              "Suchanfrage", "Überschneidung", "Auffälligkeit")) {
-    cat("\n", b, ":\n", sep = "")
-    teil <- zaehlungen[zaehlungen$bereich == b, -1]
-    if (nrow(teil) == 0) cat("  (keine Artikel)\n")
-    else print(as.data.frame(teil), row.names = FALSE)
-  }
-  if (length(sample_ohne_artikel)) {
-    cat("\nZeitungen aus dem Sample OHNE Artikel:\n  ",
-        paste(sample_ohne_artikel, collapse = ", "), "\n")
-  }
-  cat("\nZeitungen nach Zeit in", file.path(AUSGABE_ORDNER, "uebersicht.csv"),
-      "\nDazu auffaelligkeiten.csv, zeitungen_zeit.png, suchanfragen_zeit.png",
-      "und suchvorschlaege.txt\n")
+  # --- Auffälligkeiten in der Konsole
+  je_grund <- auffaellig %>% count(grund, sort = TRUE)
+  fehlende_anfragen   <- setdiff(anfragen, artikel$suchanfrage)
+  sample_ohne_artikel <- setdiff(zeitungen$teilname, ohne_dubletten$zeitung)
+  hinweise <- c(
+    sprintf("%s: %d Artikel (siehe auffaelligkeiten.csv)", je_grund$grund, je_grund$n),
+    if (length(fehlende_anfragen))
+      paste("Suchanfragen ohne Datei:", paste(fehlende_anfragen, collapse = "; ")),
+    if (length(sample_ohne_artikel))
+      paste("Zeitungen ohne Artikel:", paste(sample_ohne_artikel, collapse = ", "))
+  )
+  cat("\nAuffälligkeiten:\n")
+  cat(paste0("  ", if (length(hinweise)) hinweise else "keine", "\n"), sep = "")
 }
